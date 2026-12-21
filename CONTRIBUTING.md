@@ -1,6 +1,6 @@
 # 参与 Tele-Drive 开发 · Contributing
 
-[简体中文](#contributing-zh) · [English](#english) · [README](README.md) · [行为准则](CODE_OF_CONDUCT.md)
+[简体中文](#contributing-zh) · [English](#english) · [README](README.md) · [Wiki](https://github.com/one-ea/Tele-Drive/wiki) · [行为准则](CODE_OF_CONDUCT.md)
 
 安全问题请先阅读 [SECURITY.md](SECURITY.md)，避免公开披露敏感细节。 / For security issues, follow the [private reporting instructions](SECURITY.md). All participants are expected to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
@@ -16,12 +16,12 @@
 
 ### 准备环境
 
-在 Windows x64 上准备 Node.js 与 npm、Rust MSVC 工具链、Visual Studio C++ 构建工具和 WebView2。只改界面时，在仓库根目录运行 `npm ci` 和 `npm run dev` 即可预览；浏览器预览不连接真实 Telegram 账号。桌面开发、原生依赖与本地自签构建请先阅读[开发说明](docs/DEVELOPMENT.md)。
+在 Windows x64 上准备 Node.js 与 npm、Rust MSVC 工具链、Visual Studio C++ 构建工具和 WebView2。只改界面时，在仓库根目录运行 `npm ci` 和 `npm run dev` 即可预览；浏览器预览不连接真实 Telegram 账号。桌面开发、原生依赖与本地自签构建请先阅读[开发说明](https://github.com/one-ea/Tele-Drive/wiki/Development)。
 
 ### 提交改动
 
 - 一次改动聚焦一个问题，说明影响范围，列出已运行与未运行的检查；修复缺陷请附回归测试。
-- 界面变更请同步更新 `src/i18n.ts` 中的中英文文案，按[设计规范](docs/DESIGN.md)检查浅色、深色与键盘操作。
+- 界面变更请同步更新 `src/i18n.ts` 中的中英文文案，按[设计规范](https://github.com/one-ea/Tele-Drive/wiki/Design)检查浅色、深色与键盘操作。
 - 只提交对开源和自编译有用的文件：源码、配置、构建/安装/签名脚本、测试、公开文档和必要资源。不要提交 `.local/`、`release/`、`target/`、`node_modules/`、个人配置、验收材料、临时文件、生成二进制、签名私钥或任何凭据。
 - 提交贡献即表示你同意按项目的 [GPL-3.0-only](LICENSE) 许可提供该贡献，并确认没有引入与该项目许可不兼容的代码、二进制或素材。参与前请先查看 [SECURITY.md](SECURITY.md) 与 [行为准则](CODE_OF_CONDUCT.md)。
 
@@ -37,12 +37,12 @@
 
 ### Setup
 
-Use Windows x64, Node.js with npm, Rust MSVC, Visual Studio C++ Build Tools and WebView2. For a browser preview, run `npm ci` followed by `npm run dev` at the repository root. Preview skips desktop IPC and Telegram sign-in. See the [development guide](docs/DEVELOPMENT.md) for desktop development, native dependencies and local self-signed builds.
+Use Windows x64, Node.js with npm, Rust MSVC, Visual Studio C++ Build Tools and WebView2. For a browser preview, run `npm ci` followed by `npm run dev` at the repository root. Preview skips desktop IPC and Telegram sign-in. See the [development guide](https://github.com/one-ea/Tele-Drive/wiki/Development) for desktop development, native dependencies and local self-signed builds.
 
 ### Sending changes
 
 - Keep each change focused. Explain the impact and list checks run or skipped. Include a regression test for fixes.
-- For UI changes, update both languages in `src/i18n.ts` and check light and dark themes plus keyboard navigation against the [design guide](docs/DESIGN.md).
+- For UI changes, update both languages in `src/i18n.ts` and check light and dark themes plus keyboard navigation against the [design guide](https://github.com/one-ea/Tele-Drive/wiki/Design).
 - Commit only material useful for open source and self-building: source, configuration, build/install/signing scripts, tests, public documentation and necessary assets. Do not commit `.local/`, `release/`, `target/`, `node_modules/`, personal configuration, acceptance materials, temporary files, generated binaries, signing private keys or credentials.
 - By contributing, you agree to license your contribution under the project's [GPL-3.0-only](LICENSE) and confirm it does not introduce code, binaries or assets with incompatible licensing. Review [SECURITY.md](SECURITY.md) and the [Code of Conduct](CODE_OF_CONDUCT.md) before participating.
 
