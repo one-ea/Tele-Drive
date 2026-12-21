@@ -2,6 +2,10 @@
 
 以下为本地版本里程碑，公开下载以实际发布的附件为准。 / These milestones describe local builds. Only published release assets are public downloads.
 
+## 0.1.17 — 2026-12-22
+
+- 新增本地自签 Authenticode 流程：`scripts/self-signed-cert.ps1` 创建/信任当前用户证书，`scripts/code-sign.ps1` 与 `package-release.ps1 -SelfSign` 为桌面程序、NSIS 安装器/卸载器、便携版和 CLI 签名；自签仅用于本机起步测试，公开分发仍需受信任证书。 / Added a local self-signed Authenticode workflow: `scripts/self-signed-cert.ps1` creates/trusts a current-user certificate and `scripts/code-sign.ps1` with `package-release.ps1 -SelfSign` signs the desktop app, NSIS installer/uninstaller, portable app and CLI; self-signing is for local testing only and public distribution still requires a trusted certificate.
+
 ## 0.1.16 — 2026-12-22
 
 - 安装包与便携版不再附带 WinFsp 安装包，也不在应用内请求管理员安装；设置页与挂载流程改为提示用户从 winfsp.dev 下载安装，并保留版权与仓库链接。 / Installers and portable packages no longer include WinFsp or trigger an in-app administrator install; Settings and the mount flow point users to winfsp.dev and keep the copyright and repository links.

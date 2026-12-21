@@ -332,14 +332,34 @@ $adminId = Read-Host "测试管理员 ID"
 
 发布前先核对[原生依赖许可](NATIVE-DISTRIBUTION.md)。示例地址仅供说明，请替换为受控的 HTTPS 服务。
 
-发布打包脚本校验 `Cargo.toml`、`package.json` 与 `src-tauri/tauri.conf.json` 版本一致，把固定 TDLib 运行时（`tdjson.dll`、`legacy.dll`、OpenSSL 与 zlib DLL）暂存到 `src-tauri/resources/tdlib/`，不复制或捆绑 Microsoft Visual C++ 运行库与 WinFsp 安装包，再构建 NSIS 安装包、便携 ZIP 与独立 CLI。脚本在 `finally` 中清理暂存二进制；输出目录默认为 `release/v<version>/`，包含 `SHA256SUMS.txt`、Ed25519 签名更新清单 `tele-drive-update.json` 和 `release-public-key.json`，末尾自动运行 `update-check --artifact-dir` 验证签名与全部产物摘要。
+发布打包脚本校验 `Cargo.toml`、`package.json` 与 `src-tauri/tauri.conf.json` 版本一致，把固定 TDLib 运行时（`tdjson.dll`、`legacy.dll`、OpenSSL 与 zlib DLL）暂存到 `src-tauri/resources/tdlib/`，不复制或捆绑 Microsoft Visual C++ 运行库与 WinFsp 安装包，再构建 NSIS 安装包、便携 ZIP 与独立 CLI。脚本在 `finally` 中清理暂存二进制与临时签名配置；输出目录默认为 `release/v<version>/`，包含 `SHA256SUMS.txt`、Ed25519 签名更新清单 `tele-drive-update.json` 和 `release-public-key.json`，末尾自动运行 `update-check --artifact-dir` 验证签名与全部产物摘要。
+
+传入 `-SelfSign` 时，脚本会调用 `scripts/self-signed-cert.ps1` 创建或复用当前用户证书存储中的 `CN=Tele-Drive Self-Signed` 自签代码签名证书，并通过临时 Tauri `--config` 注入 `bundle.windows.signCommand`：Tauri 在打包时签名桌面主程序、NSIS 安装器和嵌入卸载器；脚本随后为输出目录中的便携版 `Tele-Drive.exe` 与 CLI 副本补签，并把公钥证书导出到 `release/v<version>/tele-drive-self-signed.cer`。所有 Authenticode 签名在计算 `SHA256SUMS.txt` 和更新清单之前完成；签名命令会跳过第三方 TDLib/OpenSSL DLL 与 NSIS 插件，只签本项目自身构建的主程序、安装器、卸载器和 CLI。也可用 `-CertificateThumbprint` 指定 `Cert:\CurrentUser\My` 中其他代码签名证书。
 
 ```powershell
 # 首次生成签名材料时使用独立安全目录；后续构建沿用原密钥。
 cargo run -p tele-drive-cli -- release-keygen --private-key .local\release-private-key.json --public-key .local\release-public-key.json
-pwsh -File scripts\package-release.ps1 -SigningKey .local\release-private-key.json -BaseUrl https://releases.example.com/tele-drive
-.\release\v0.1.16\tele-drive-0.1.16-x64-cli.exe update-check --manifest .\release\v0.1.16\tele-drive-update.json --public-key .\release\v0.1.16\release-public-key.json --current-version 0.1.16 --artifact-dir .\release\v0.1.16
+pwsh -File scripts\package-release.ps1 -SigningKey .local\release-private-key.json -BaseUrl https://releases.example.com/tele-drive -SelfSign
+.\release\v0.1.17\tele-drive-0.1.17-x64-cli.exe update-check --manifest .\release\v0.1.17\tele-drive-update.json --public-key .\release\v0.1.17\release-public-key.json --current-version 0.1.17 --artifact-dir .\release\v0.1.17
 ```
+
+### 本地自签 Authenticode 签名（起步阶段）
+
+本地测试可只使用自签证书，不需要购买 CA 证书：
+
+```powershell
+pwsh -File scripts\self-signed-cert.ps1            # 创建/复用证书并导出 .local\code-signing\tele-drive-self-signed.cer
+pwsh -File scripts\self-signed-cert.ps1 -Trust     # 让当前用户信任证书（按 Windows 安全警告对话框确认）
+pwsh -File scripts\self-signed-cert.ps1 -Untrust   # 取消当前用户信任
+pwsh -File scripts\self-signed-cert.ps1 -Force -Trust  # 重新生成证书并信任
+pwsh -File scripts\code-sign.ps1 -Path .\Tele-Drive.exe  # 手动签名单个文件
+```
+
+- 自签证书私钥不可导出，保存在当前用户证书存储；公钥证书导出到 `.local/code-signing/tele-drive-self-signed.cer`。`-Trust` 将证书装入当前用户的 `Root` 与 `TrustedPublisher`，Windows 会弹出一次安全警告对话框，需手动确认；该操作只影响当前用户，可用 `-Untrust` 移除信任。
+- `scripts\code-sign.ps1` 使用 Windows SDK 的 `signtool.exe`（可用 `TELE_DRIVE_SIGNTOOL` 指定路径），以 SHA-256 摘要和 RFC 3161 时间戳（默认 DigiCert `http://timestamp.digicert.com`）签名；离线时可用 `-NoTimestamp`。
+- 自签签名只在显式信任该公钥证书的机器上验证为 `Valid`。其他机器或公开用户仍会看到未知发布者或未受信任证书，因此自签只适合本机测试和起步阶段。公开分发前应改为 CA 证书、SignPath Foundation 或云签名服务，并保持私钥与令牌不进入仓库。
+
+
 
 更新清单只接受 HTTPS 更新源（回环 HTTP 仅用于本地测试），重定向终址也会复查；清单包含版本、渠道、发布时间、说明与产物列表，每个产物固定 `kind`、`name`、`platform`、`sha256`、`size` 与可选 `url`。`update-fetch` 把未完成内容写入 `<name>.part`，中断后用 `Range` 续传并校验 `Content-Range`，完成后验证精确大小与 SHA-256 再原子改名；已存在且摘要一致的文件直接复用，不一致则拒绝覆盖。`update-install`（桌面 `update_install`）在验证签名、版本与摘要后仅启动 `installer` 类型产物：Windows 以分离进程启动，`--silent` / 桌面按钮传入 NSIS `/S /UPDATE /R`（`/UPDATE` 表示覆盖现有安装并保留数据/快捷方式，`/R` 使安装成功后重启新版本），桌面端启动后退出应用；已是最新版本、摘要不符或非安装器产物时拒绝启动，`--no-launch` 可只下载校验。桌面端“设置 → 更新”可保存清单地址/路径与受信任公钥文件，手动检查或在启动时静默检查；检查本身只提示签名验证通过的新版本。“下载更新（支持续传）”调用桌面 `update_fetch`，只下载并校验到仓库 `updates/`，中断后保留 `.part` 并在再次点击时通过 `Range` 续传；“下载并安装更新”按钮需黄色风险确认后才会下载并启动安装器。
 

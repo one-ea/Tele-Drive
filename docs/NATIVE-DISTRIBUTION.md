@@ -18,7 +18,7 @@ WinFsp 是可选挂载功能的外部依赖，当前桌面包不再附带官方 
 
 核对 [v2.2 许可原文](https://github.com/winfsp/winfsp/blob/v2.2/License.txt) 和[官方发行包](https://github.com/winfsp/winfsp/releases/tag/v2.2)。GPLv3 附加的 FLOSS 例外涵盖指定 DLL 链接及未修改官方安装程序的分发；本项目仍动态链接 WinFsp 组件，并依赖 WebView2 系统运行时，对外分发前应确认对应许可边界，不能用文件哈希或更新签名代替许可判断。
 
-当前桌面包不再分发微软 VC++ 运行库，也不再分发 WinFsp 安装包；VC++ 运行库、WinFsp 与 WebView2 均由用户在本机安装。仍需完成 Windows 代码签名与最终许可核对后，才能公开发布本地构建的二进制。
+当前桌面包不再分发微软 VC++ 运行库，也不再分发 WinFsp 安装包；VC++ 运行库、WinFsp 与 WebView2 均由用户在本机安装。本地构建可使用自签 Authenticode 签名做本机测试（见[开发说明](DEVELOPMENT.md#release)），但自签证书不受其他机器信任，不能替代公开可信 CA 签名。对外发布本地构建的二进制前仍需取得受信任的 Windows 代码签名（CA、SignPath Foundation 或 Artifact Signing 等）并完成最终许可核对。
 
 ## 发布清单
 

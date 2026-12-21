@@ -2,7 +2,7 @@
 <h1 align="center">Tele-Drive</h1>
 <p align="center">在 Windows 上管理 Telegram 里的文件 · Manage your Telegram files on Windows</p>
 <p align="center">
-  <img alt="Version 0.1.16" src="https://img.shields.io/badge/version-0.1.16-214e81?style=flat-square" />
+  <img alt="Version 0.1.17" src="https://img.shields.io/badge/version-0.1.17-214e81?style=flat-square" />
   <img alt="Windows 10/11 x64" src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078d7?style=flat-square" />
   <a href="https://github.com/one-ea/Tele-Drive/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/one-ea/Tele-Drive/actions/workflows/ci.yml/badge.svg?branch=main" /></a>
   <a href="LICENSE"><img alt="GPL-3.0-only" src="https://img.shields.io/badge/license-GPL--3.0--only-436953?style=flat-square" /></a>
@@ -31,23 +31,23 @@ Tele-Drive 把 Telegram 私密超级群中的文件按目录整理起来。你�
 
 ### 安装与升级
 
-当前源码版本 **0.1.16**，适用于 Windows 10/11 x64。公开[源码发布](https://github.com/one-ea/Tele-Drive/releases/tag/v0.1.16)可从 GitHub 获取。完成[本地构建](docs/DEVELOPMENT.md#release)后，文件位于 `release/v0.1.16/`。源码包不含安装程序。公开分发二进制前需完成[依赖许可核对](docs/NATIVE-DISTRIBUTION.md)与代码签名。
+当前源码版本 **0.1.17**，适用于 Windows 10/11 x64。公开[源码发布](https://github.com/one-ea/Tele-Drive/releases/tag/v0.1.17)可从 GitHub 获取。完成[本地构建](docs/DEVELOPMENT.md#release)后，文件位于 `release/v0.1.17/`。源码包不含安装程序。公开分发二进制前需完成[依赖许可核对](docs/NATIVE-DISTRIBUTION.md)与代码签名。
 
 | 用途 | 文件 | 使用方法 |
 | --- | --- | --- |
-| 日常使用 | `Tele-Drive_0.1.16_x64-setup.exe` | 双击安装。升级时默认沿用原目录并保留数据。 |
-| 免安装试用 | `Tele-Drive_0.1.16_x64-portable.zip` | 完整解压后运行 `Tele-Drive.exe`，保留同目录的 DLL 和子目录。 |
-| 脚本与诊断 | `tele-drive-0.1.16-x64-cli.exe` | 在终端运行 `--help`。独立 CLI 不含桌面运行库。 |
+| 日常使用 | `Tele-Drive_0.1.17_x64-setup.exe` | 双击安装。升级时默认沿用原目录并保留数据。 |
+| 免安装试用 | `Tele-Drive_0.1.17_x64-portable.zip` | 完整解压后运行 `Tele-Drive.exe`，保留同目录的 DLL 和子目录。 |
+| 脚本与诊断 | `tele-drive-0.1.17-x64-cli.exe` | 在终端运行 `--help`。独立 CLI 不含桌面运行库。 |
 
 桌面版需要 WebView2 和 Microsoft Visual C++ 2015–2022 Redistributable (x64)。安装版可在缺少 WebView2 时下载引导程序；Visual C++ 运行库不再随包分发，应用登录与安装器会在缺少时提醒你从 Microsoft 官网安装。安装版与便携版都附带 TDLib；只有挂载盘符时才需要 WinFsp，本应用不随包分发或自动安装 WinFsp，缺少时设置页与挂载流程会提示你从 <https://winfsp.dev/> 下载安装官方版本。
 
 在发布目录中用 PowerShell 计算安装包摘要，与可信来源的 `SHA256SUMS.txt` 对照：
 
 ```powershell
-Get-FileHash .\Tele-Drive_0.1.16_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\Tele-Drive_0.1.17_x64-setup.exe -Algorithm SHA256
 ```
 
-应用内更新需要配置清单地址和可信公钥。请通过独立渠道核对公钥。更新清单使用 Ed25519 签名；Windows 可执行文件尚无 Authenticode 签名。
+应用内更新需要配置清单地址和可信公钥。请通过独立渠道核对公钥。更新清单使用 Ed25519 签名；本地构建可用自签 Authenticode 签名做本机测试（见[开发说明](docs/DEVELOPMENT.md#release)），公开分发仍需受信任证书。
 
 <a id="第一次上传"></a>
 
@@ -111,17 +111,17 @@ The question behind the project is simple: **when the copy dialog closes, where 
 
 ### Install and upgrade
 
-Version **0.1.16** targets Windows 10/11 x64. Download the public source snapshot from the [v0.1.16 release](https://github.com/one-ea/Tele-Drive/releases/tag/v0.1.16). The [packaging process](docs/DEVELOPMENT.md#release) creates the following files in `release/v0.1.16/` locally. Source archives exclude binaries. Binary distribution remains pending [dependency license review](docs/NATIVE-DISTRIBUTION.md) and code signing. See the [changelog](CHANGELOG.md) and [security policy](SECURITY.md).
+Version **0.1.17** targets Windows 10/11 x64. Download the public source snapshot from the [v0.1.17 release](https://github.com/one-ea/Tele-Drive/releases/tag/v0.1.17). The [packaging process](docs/DEVELOPMENT.md#release) creates the following files in `release/v0.1.17/` locally. Source archives exclude binaries. Binary distribution remains pending [dependency license review](docs/NATIVE-DISTRIBUTION.md) and code signing. See the [changelog](CHANGELOG.md) and [security policy](SECURITY.md).
 
 | Choose | File | How to run it |
 | --- | --- | --- |
-| Installer | `Tele-Drive_0.1.16_x64-setup.exe` | Run setup. Upgrades default to the existing folder and preserve your data. |
-| Portable | `Tele-Drive_0.1.16_x64-portable.zip` | Extract the entire archive and launch `Tele-Drive.exe`. Keep the DLLs and subfolders together. |
-| Command line | `tele-drive-0.1.16-x64-cli.exe` | Run with `--help`. The standalone CLI excludes the desktop runtime bundle. |
+| Installer | `Tele-Drive_0.1.17_x64-setup.exe` | Run setup. Upgrades default to the existing folder and preserve your data. |
+| Portable | `Tele-Drive_0.1.17_x64-portable.zip` | Extract the entire archive and launch `Tele-Drive.exe`. Keep the DLLs and subfolders together. |
+| Command line | `tele-drive-0.1.17-x64-cli.exe` | Run with `--help`. The standalone CLI excludes the desktop runtime bundle. |
 
 Both desktop packages include TDLib and require WebView2 and Microsoft Visual C++ 2015–2022 Redistributable (x64). Setup can download the WebView2 bootstrapper if needed. The Visual C++ runtime is no longer bundled; the app, installer and portable README remind you to install it from Microsoft when missing. Only drive mounting requires WinFsp. Tele-Drive no longer bundles or installs WinFsp automatically; Settings and the mount flow point you to the official download page at <https://winfsp.dev/> when it is missing.
 
-Run `Get-FileHash .\Tele-Drive_0.1.16_x64-setup.exe -Algorithm SHA256` in PowerShell and compare the result with a trusted `SHA256SUMS.txt`. In-app updates require a manifest location and a public key you verified independently. The manifest carries an Ed25519 signature. The Windows executables currently lack Authenticode signatures.
+Run `Get-FileHash .\Tele-Drive_0.1.17_x64-setup.exe -Algorithm SHA256` in PowerShell and compare the result with a trusted `SHA256SUMS.txt`. In-app updates require a manifest location and a public key you verified independently. The manifest carries an Ed25519 signature. Local builds can use a self-signed Authenticode signature for testing on one machine (see the [development guide](docs/DEVELOPMENT.md#release)); public distribution still requires a trusted certificate.
 
 ### Upload and verify your first file
 
@@ -174,7 +174,7 @@ Thanks to **Tele2Drive** and fellow developers for sharing their experience with
 | 开发 / Development | [构建与命令](docs/DEVELOPMENT.md) · [路线图](docs/ROADMAP.md) · [多语言](docs/I18N.md) · [原生依赖与分发限制](docs/NATIVE-DISTRIBUTION.md) |
 | 验收 / Verification | [测试范围与复核步骤](docs/VALIDATION.md) · [风险提示](docs/RISK-WARNINGS.md) · [参考资料](docs/REFERENCES.md) |
 
-**验证范围 / Test scope:** 0.1.16 本地测试：Rust 238 通过、6 忽略，UI 6 通过。干净系统首次安装、长期调度、限流和账号恢复仍需验证。 / Local results: 238 Rust tests passed, 6 ignored; 6 UI tests passed. Clean-machine setup, long-running schedules, rate limits and account recovery still need testing.
+**验证范围 / Test scope:** 0.1.17 本地测试：Rust 238 通过、6 忽略，UI 6 通过。干净系统首次安装、长期调度、限流和账号恢复仍需验证。 / Local results: 238 Rust tests passed, 6 ignored; 6 UI tests passed. Clean-machine setup, long-running schedules, rate limits and account recovery still need testing.
 
 感谢 / Thanks to Telegram, TDLib, Tauri, Rust, SQLite, OpenSSL, zlib, Playwright and the open-source community.
 

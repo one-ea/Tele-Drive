@@ -8,7 +8,10 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$SigningKey,
     [string]$OutputDir = '',
-    [switch]$SkipBuild
+    [switch]$SkipBuild,
+    [switch]$SelfSign,
+    [string]$CertificateThumbprint = '',
+    [string]$TimestampUrl = 'http://timestamp.digicert.com'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -67,6 +70,83 @@ New-Item -ItemType Directory -Path $OutputDir -Force | Out-Null
 $OutputDir = (Resolve-Path -LiteralPath $OutputDir).Path
 $stagedDlls = @()
 $previousClangPath = $env:LIBCLANG_PATH
+$signScript = Join-Path $projectRoot 'scripts/code-sign.ps1'
+$selfSignedCertScript = Join-Path $projectRoot 'scripts/self-signed-cert.ps1'
+$signConfigPath = ''
+$signingThumbprint = ''
+$signingKind = 'none'
+
+if ($SelfSign -and $CertificateThumbprint) {
+    throw 'Use either -SelfSign or -CertificateThumbprint, not both.'
+}
+if ($SelfSign) {
+    $signingThumbprint = ((& $selfSignedCertScript -Quiet) | Select-Object -Last 1).ToString().Trim().ToUpperInvariant()
+    if ($signingThumbprint -notmatch '^[0-9A-F]{40}$') {
+        throw 'Could not determine the self-signed code signing certificate thumbprint.'
+    }
+    $signingKind = 'self-signed'
+    Write-Host "[package] self-signed Authenticode certificate: $signingThumbprint"
+} elseif ($CertificateThumbprint) {
+    $signingThumbprint = ($CertificateThumbprint -replace '\s', '').ToUpperInvariant()
+    if ($signingThumbprint -notmatch '^[0-9A-F]{40}$') {
+        throw "CertificateThumbprint is not a SHA-1 thumbprint: $CertificateThumbprint"
+    }
+    $signingKind = 'certificate-store'
+}
+
+if ($signingThumbprint) {
+    $signCommandArgs = @(
+        '-NoProfile',
+        '-ExecutionPolicy', 'Bypass',
+        '-File', $signScript,
+        '-Path', '%1',
+        '-CertificateThumbprint', $signingThumbprint,
+        '-SkipThirdParty'
+    )
+    if ($TimestampUrl) {
+        $signCommandArgs += @('-TimestampUrl', $TimestampUrl)
+    } else {
+        $signCommandArgs += '-NoTimestamp'
+    }
+    $signConfig = [ordered]@{
+        bundle = [ordered]@{
+            windows = [ordered]@{
+                signCommand = [ordered]@{
+                    cmd = (Get-Process -Id $PID).Path
+                    args = $signCommandArgs
+                }
+            }
+        }
+    } | ConvertTo-Json -Depth 8
+    $signConfigPath = Join-Path $env:TEMP "tele-drive-sign-config-$PID.json"
+    Write-Utf8File -Path $signConfigPath -Content ($signConfig + "`n")
+}
+
+function Sign-IfNeeded {
+    param([string]$File)
+    if (-not $signingThumbprint) { return }
+    $signature = Get-AuthenticodeSignature -FilePath $File
+    if ($signature.SignerCertificate -and $signature.SignerCertificate.Thumbprint -eq $signingThumbprint) {
+        if ($signature.Status -in @('HashMismatch', 'NotSigned', 'NotSupportedFileFormat')) {
+            throw "Existing Authenticode signature is invalid on $File ($($signature.Status))."
+        }
+        return
+    }
+    $parameters = @{
+        Path = $File
+        CertificateThumbprint = $signingThumbprint
+    }
+    if ($TimestampUrl) {
+        $parameters.TimestampUrl = $TimestampUrl
+    } else {
+        $parameters.NoTimestamp = $true
+    }
+    & $signScript @parameters
+    $signed = Get-AuthenticodeSignature -FilePath $File
+    if (-not $signed.SignerCertificate -or $signed.SignerCertificate.Thumbprint -ne $signingThumbprint) {
+        throw "Authenticode signing failed verification for $File."
+    }
+}
 
 try {
     if (-not $SkipBuild) {
@@ -86,7 +166,11 @@ try {
         }
         Push-Location -LiteralPath $projectRoot
         try {
-            & npm.cmd run tauri -- build --bundles nsis
+            $tauriArguments = @('run', 'tauri', '--', 'build', '--bundles', 'nsis')
+            if ($signConfigPath) {
+                $tauriArguments += @('--config', $signConfigPath)
+            }
+            & npm.cmd @tauriArguments
             if ($LASTEXITCODE -ne 0) { throw "Tauri NSIS build failed with exit code $LASTEXITCODE." }
             & cargo build --release -p tele-drive-cli --bin tele-drive
             if ($LASTEXITCODE -ne 0) { throw "CLI release build failed with exit code $LASTEXITCODE." }
@@ -143,11 +227,13 @@ try {
     $installerName = "Tele-Drive_${Version}_x64-setup.exe"
     $installerOut = Join-Path $OutputDir $installerName
     Copy-Item -LiteralPath $installer.FullName -Destination $installerOut -Force
+    Sign-IfNeeded -File $installerOut
 
     $portableStage = Join-Path $OutputDir "Tele-Drive_${Version}_x64-portable"
     if (Test-Path -LiteralPath $portableStage) { Remove-Item -LiteralPath $portableStage -Recurse -Force }
     New-Item -ItemType Directory -Path $portableStage | Out-Null
     Copy-Item -LiteralPath $desktopExe -Destination (Join-Path $portableStage 'Tele-Drive.exe')
+    Sign-IfNeeded -File (Join-Path $portableStage 'Tele-Drive.exe')
     foreach ($dll in $dllNames) {
         Copy-Item -LiteralPath (Join-Path $TdlibBin $dll) -Destination (Join-Path $portableStage $dll)
     }
@@ -197,6 +283,14 @@ Tele-Drive is licensed under the GNU General Public License v3.0
 
     $cliOut = Join-Path $OutputDir "tele-drive-$Version-x64-cli.exe"
     Copy-Item -LiteralPath $cliExe -Destination $cliOut -Force
+    Sign-IfNeeded -File $cliOut
+    if ($SelfSign) {
+        $publicCertificate = Join-Path $projectRoot '.local/code-signing/tele-drive-self-signed.cer'
+        if (-not (Test-Path -LiteralPath $publicCertificate -PathType Leaf)) {
+            throw "Self-signed public certificate not found: $publicCertificate"
+        }
+        Copy-Item -LiteralPath $publicCertificate -Destination (Join-Path $OutputDir 'tele-drive-self-signed.cer') -Force
+    }
 
     $artifactFiles = @($installerOut, $portableZip, $cliOut)
     $checksumLines = foreach ($file in $artifactFiles) {
@@ -252,10 +346,20 @@ Tele-Drive is licensed under the GNU General Public License v3.0
         public_key = $publicOut
         checksums = (Join-Path $OutputDir 'SHA256SUMS.txt')
         tdlib_version = $probe.telegram.version
+        code_signing = $signingKind
+    }
+    if ($signingThumbprint) {
+        $summary.certificate_thumbprint = $signingThumbprint
+    }
+    if ($SelfSign) {
+        $summary.certificate = Join-Path $OutputDir 'tele-drive-self-signed.cer'
     }
     $summary | ConvertTo-Json -Depth 4
 } finally {
     $env:LIBCLANG_PATH = $previousClangPath
+    if ($signConfigPath -and (Test-Path -LiteralPath $signConfigPath)) {
+        Remove-Item -LiteralPath $signConfigPath -Force -ErrorAction SilentlyContinue
+    }
     foreach ($dll in $stagedDlls) {
         if (Test-Path -LiteralPath $dll) { Remove-Item -LiteralPath $dll -Force -ErrorAction SilentlyContinue }
     }
