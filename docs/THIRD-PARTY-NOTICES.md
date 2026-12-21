@@ -71,16 +71,6 @@ freely, subject to the following restrictions:
 3. This notice may not be removed or altered from any source distribution.
 ```
 
-## Microsoft Visual C++ Runtime
-
-- Components: `msvcp140.dll`, `vcruntime140.dll`, `vcruntime140_1.dll`
-  (required by TDLib and redistributed app-local with the portable and NSIS
-  packages).
-- Source: Microsoft Visual C++ 2015-2022 Redistributable (x64), version
-  14.44.35211.0 on the packaging machine.
-- License: Microsoft Visual Studio Redistributable license terms; see
-  <https://visualstudio.microsoft.com/license-terms/>.
-
 ## WinFsp 2.2.26323 (bundled official installer)
 
 - Component: unmodified official `winfsp-2.2.26323.msi`
@@ -101,6 +91,10 @@ freely, subject to the following restrictions:
 
 ## System prerequisites not bundled
 
+- **Microsoft Visual C++ 2015-2022 Redistributable (x64)** is required for
+  TDLib and is not bundled. Tele-Drive reminds users to install it separately
+  when it is missing (<https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist>;
+  license terms: <https://visualstudio.microsoft.com/license-terms/>).
 - **Microsoft Edge WebView2 Runtime** is required by the desktop shell. The
   NSIS installer uses Tauri's WebView2 download bootstrapper when the runtime
   is missing; it is not embedded in the Tele-Drive installer.

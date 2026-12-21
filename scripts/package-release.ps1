@@ -5,7 +5,6 @@ param(
     [string]$Notes = '',
     [string]$BaseUrl = '',
     [string]$TdlibBin = '',
-    [string]$VcRuntimeDir = '',
     [string]$WinFspMsi = '',
     [Parameter(Mandatory = $true)]
     [string]$SigningKey,
@@ -55,20 +54,11 @@ if (-not (Test-Path -LiteralPath $SigningKey -PathType Leaf)) {
 }
 if (-not $TdlibBin) { $TdlibBin = Join-Path $projectRoot '.local/tdlib/extracted/tdlib/bin' }
 $TdlibBin = Resolve-ProjectPath $TdlibBin
-if (-not $VcRuntimeDir) { $VcRuntimeDir = Join-Path $env:SystemRoot 'System32' }
-$VcRuntimeDir = Resolve-ProjectPath $VcRuntimeDir
 $dllNames = @('tdjson.dll', 'legacy.dll', 'libcrypto-3-x64.dll', 'libssl-3-x64.dll', 'zlib1.dll')
-$vcDllNames = @('msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')
 foreach ($dll in $dllNames) {
     $candidate = Join-Path $TdlibBin $dll
     if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) {
         throw "Missing TDLib runtime DLL: $candidate. Run scripts/setup-native.ps1 or pass -TdlibBin."
-    }
-}
-foreach ($dll in $vcDllNames) {
-    $candidate = Join-Path $VcRuntimeDir $dll
-    if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) {
-        throw "Missing Visual C++ runtime DLL: $candidate. Pass -VcRuntimeDir pointing at the x64 redistributable DLLs."
     }
 }
 if (-not $WinFspMsi) { $WinFspMsi = Join-Path $projectRoot '.local/winfsp/winfsp-2.2.26323.msi' }
@@ -104,12 +94,6 @@ try {
         New-Item -ItemType Directory -Path $resourceDir -Force | Out-Null
         foreach ($dll in $dllNames) {
             $source = Join-Path $TdlibBin $dll
-            $destination = Join-Path $resourceDir $dll
-            Copy-Item -LiteralPath $source -Destination $destination -Force
-            $stagedDlls += $destination
-        }
-        foreach ($dll in $vcDllNames) {
-            $source = Join-Path $VcRuntimeDir $dll
             $destination = Join-Path $resourceDir $dll
             Copy-Item -LiteralPath $source -Destination $destination -Force
             $stagedDlls += $destination
@@ -195,9 +179,6 @@ try {
     foreach ($dll in $dllNames) {
         Copy-Item -LiteralPath (Join-Path $TdlibBin $dll) -Destination (Join-Path $portableStage $dll)
     }
-    foreach ($dll in $vcDllNames) {
-        Copy-Item -LiteralPath (Join-Path $VcRuntimeDir $dll) -Destination (Join-Path $portableStage $dll)
-    }
     $portableWinFsp = Join-Path $portableStage 'winfsp'
     New-Item -ItemType Directory -Path $portableWinFsp | Out-Null
     Copy-Item -LiteralPath $WinFspMsi -Destination (Join-Path $portableWinFsp $winFspMsiName)
@@ -207,9 +188,8 @@ try {
     $portableReadme = @"
 Tele-Drive $Version portable package (Windows x64)
 
-Run Tele-Drive.exe directly. tdjson.dll, its OpenSSL/zlib siblings and the
-Visual C++ runtime DLLs required by TDLib are in this folder; the desktop app
-detects tdjson.dll next to the executable.
+Run Tele-Drive.exe directly. tdjson.dll and its OpenSSL/zlib siblings are in
+this folder; the desktop app detects tdjson.dll next to the executable.
 
 Data and user files are stored outside this folder in the per-user app data
 directory (%APPDATA%\com.teledrive.desktop). Updating or replacing the
@@ -218,6 +198,9 @@ vault files. Deleting the folder does not delete user data.
 
 Prerequisites:
 - Windows 10/11 x64 and Microsoft Edge WebView2 Runtime.
+- Microsoft Visual C++ 2015-2022 Redistributable (x64) is required by TDLib and
+  is not bundled. Install it separately if missing:
+  https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist
 - Drive-letter mounting uses the bundled official WinFsp $winFspVersion installer
   under winfsp\; Tele-Drive prompts for administrator approval and installs it
   on first mount (or from Settings > Drive letter). WinFsp is not required until

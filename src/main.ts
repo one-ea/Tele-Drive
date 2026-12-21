@@ -268,6 +268,11 @@ type WinfspStatus = {
   bundled_version?: string
 }
 
+type VcRuntimeStatus = {
+  installed?: boolean
+  missing?: string[]
+}
+
 type LoginState = {
   active: boolean
   mode: 'qr' | 'phone'
@@ -300,6 +305,8 @@ let syncProfiles: SyncProfile[] = []
 let snapshotWatches: SyncSnapshotWatch[] = []
 let auditSchedules: BackupAuditSchedule[] = []
 let winfspStatus: WinfspStatus = {}
+let vcRuntimeStatus: VcRuntimeStatus = {}
+let vcRuntimeNoticeShown = false
 let winfspInstallInProgress = false
 
 let localTasks: LocalTask[] = []
@@ -383,6 +390,7 @@ function applyTheme() {
 
 function friendlyError(error: unknown): string {
   const text = String(error)
+  if (text.includes('vc_runtime_missing')) return t('error.vc_runtime_missing')
   if (text.includes('winfsp_msi_missing')) return t('error.winfsp_msi_missing')
   if (text.includes('winfsp_cancelled')) return t('error.winfsp_cancelled')
   if (text.includes('winfsp_busy')) return t('error.winfsp_busy')
@@ -1588,6 +1596,25 @@ async function readRange() {
 // Login dialog
 // ---------------------------------------------------------------------------
 
+async function refreshVcRuntimeStatus() {
+  if (!invoke) return
+  try {
+    vcRuntimeStatus = (await invoke<VcRuntimeStatus>('vc_runtime_status')) ?? {}
+  } catch {
+    return
+  }
+  const missing = vcRuntimeStatus.installed === false
+  const hint = document.querySelector<HTMLElement>('[data-login-vc-hint]')
+  if (hint) {
+    hint.hidden = !missing
+    hint.textContent = missing ? t('login.vcRuntimeMissing') : ''
+  }
+  if (missing && !vcRuntimeNoticeShown) {
+    vcRuntimeNoticeShown = true
+    showNotice(t('notice.vcRuntimeMissing'))
+  }
+}
+
 function openLoginDialog() {
   const dialog = document.querySelector<HTMLDialogElement>('#login-dialog')
   if (!dialog) return
@@ -1598,6 +1625,7 @@ function openLoginDialog() {
   const tdlib = dialog.querySelector<HTMLInputElement>('#login-tdlib')
   if (tdlib && !tdlib.value) tdlib.value = uiSettings.tdlib_path
   renderLoginState(dialog)
+  void refreshVcRuntimeStatus()
   dialog.showModal()
 }
 
@@ -2996,6 +3024,7 @@ function render() {
       </div>
       <label class="proxy-field"><span>${escapeHtml(t('login.passphrase'))}</span><input id="login-passphrase" type="password" placeholder="${escapeHtml(t('login.passphrasePlaceholder'))}" autocomplete="off" /></label>
       <p class="settings-hint">${escapeHtml(t('login.hint'))}</p>
+      <p class="settings-hint" data-login-vc-hint hidden></p>
       <fieldset class="login-mode"><legend>${escapeHtml(t('login.mode'))}</legend><label><input type="radio" name="login-mode" value="qr" checked /> ${escapeHtml(t('login.mode.qr'))}</label><label><input type="radio" name="login-mode" value="phone" /> ${escapeHtml(t('login.mode.phone'))}</label></fieldset>
       <p class="settings-hint">${escapeHtml(t('login.security'))}</p>
       <div class="settings-inline"><button class="button primary" type="button" data-login-start>${escapeHtml(t('login.start'))}</button></div>
@@ -4573,6 +4602,7 @@ async function boot() {
   bindInteractions()
   bindTauriEvents()
   await refreshAll()
+  void refreshVcRuntimeStatus()
   startPolling()
   if (uiSettings.update_manifest && uiSettings.update_public_key) void checkUpdate(true)
 }

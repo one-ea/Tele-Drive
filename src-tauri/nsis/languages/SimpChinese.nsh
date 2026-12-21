@@ -25,3 +25,4 @@ LangString webview2Downloading ${LANG_SIMPCHINESE} "正在下载 WebView2 引导
 LangString webview2InstallError ${LANG_SIMPCHINESE} "错误：安装 WebView2 时失败，错误代码：$1"
 LangString webview2InstallSuccess ${LANG_SIMPCHINESE} "成功安装 WebView2"
 LangString deleteAppData ${LANG_SIMPCHINESE} "删除应用程序数据"
+LangString vcRuntimeRequirement ${LANG_SIMPCHINESE} "Telegram 登录需要 Microsoft Visual C++ 2015–2022 Redistributable (x64)。本安装程序不再随包分发该运行库；如登录时提示缺少 DLL，请从 Microsoft 官网下载安装。"

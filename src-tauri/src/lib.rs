@@ -329,6 +329,31 @@ const BUNDLED_WINFSP_VERSION: &str = "2.2.26323";
 const BUNDLED_WINFSP_MSI_NAME: &str = "winfsp-2.2.26323.msi";
 const WINFSP_REPOSITORY_URL: &str = "https://github.com/winfsp/winfsp";
 
+const VC_RUNTIME_DLLS: [&str; 3] = ["msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll"];
+
+fn missing_vc_runtime_in(system32: &Path, executable_dir: Option<&Path>) -> Vec<String> {
+    VC_RUNTIME_DLLS
+        .iter()
+        .filter(|name| {
+            !system32.join(name).is_file()
+                && !executable_dir.is_some_and(|directory| directory.join(name).is_file())
+        })
+        .map(|name| (*name).to_string())
+        .collect()
+}
+
+fn missing_vc_runtime_components() -> Vec<String> {
+    let system_root = std::env::var_os("SystemRoot")
+        .or_else(|| std::env::var_os("windir"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+    let executable = std::env::current_exe().ok();
+    missing_vc_runtime_in(
+        &system_root.join("System32"),
+        executable.as_deref().and_then(Path::parent),
+    )
+}
+
 fn winfsp_runtime_library_path() -> Option<PathBuf> {
     let root = std::env::var_os("ProgramFiles(x86)")?;
     Some(
@@ -2711,6 +2736,9 @@ fn login_start(
     if !library.is_file() {
         return Err(format!("找不到 TDLib 动态库：{}", library.display()));
     }
+    if !missing_vc_runtime_components().is_empty() {
+        return Err("vc_runtime_missing".into());
+    }
     let api_id = api_id
         .or_else(|| {
             std::env::var("TELE_DRIVE_API_ID")
@@ -3752,6 +3780,15 @@ fn remote_retry(app: tauri::AppHandle, job_id: String) -> Result<Value, String> 
 // ---------------------------------------------------------------------------
 
 #[tauri::command]
+fn vc_runtime_status() -> Value {
+    let missing = missing_vc_runtime_components();
+    json!({
+        "installed": missing.is_empty(),
+        "missing": missing,
+    })
+}
+
+#[tauri::command]
 fn winfsp_status(app: tauri::AppHandle) -> Value {
     json!({
         "installed": winfsp_runtime_installed(),
@@ -4151,6 +4188,7 @@ pub fn run() {
             remote_restore_start,
             remote_cancel,
             remote_retry,
+            vc_runtime_status,
             winfsp_status,
             winfsp_install,
             open_winfsp_repository,
@@ -4266,6 +4304,32 @@ mod tests {
             );
         }
         unregister_vault_key(&root);
+        Ok(())
+    }
+
+    #[test]
+    fn vc_runtime_detection_checks_system32_and_executable_directory(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let directory = tempfile::tempdir()?;
+        let system32 = directory.path().join("system32");
+        let executable = directory.path().join("app");
+        std::fs::create_dir_all(&system32)?;
+        std::fs::create_dir_all(&executable)?;
+        assert_eq!(
+            missing_vc_runtime_in(&system32, Some(&executable)),
+            VC_RUNTIME_DLLS.map(String::from).to_vec()
+        );
+        std::fs::write(executable.join("msvcp140.dll"), b"runtime")?;
+        assert_eq!(
+            missing_vc_runtime_in(&system32, Some(&executable)),
+            vec![
+                "vcruntime140.dll".to_string(),
+                "vcruntime140_1.dll".to_string()
+            ]
+        );
+        std::fs::write(system32.join("vcruntime140.dll"), b"runtime")?;
+        std::fs::write(system32.join("vcruntime140_1.dll"), b"runtime")?;
+        assert!(missing_vc_runtime_in(&system32, Some(&executable)).is_empty());
         Ok(())
     }
 

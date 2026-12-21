@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test'
 
-async function mockTauri(page: Page, options: { remote?: boolean; winfspInstalled?: boolean } = {}) {
+async function mockTauri(page: Page, options: { remote?: boolean; winfspInstalled?: boolean; vcRuntimeInstalled?: boolean } = {}) {
   await page.addInitScript((runtime) => {
     const remote = runtime.remote
     const state = {
@@ -18,6 +18,7 @@ async function mockTauri(page: Page, options: { remote?: boolean; winfspInstalle
       nextCallback: 1,
       updateFetchReport: null,
       winfspInstalled: runtime.winfspInstalled,
+      vcRuntimeInstalled: runtime.vcRuntimeInstalled,
     }
     window.__testState = state
     window.isTauri = true
@@ -134,6 +135,11 @@ async function mockTauri(page: Page, options: { remote?: boolean; winfspInstalle
               size: 3072,
             }
           }
+          case 'vc_runtime_status':
+            return {
+              installed: state.vcRuntimeInstalled,
+              missing: state.vcRuntimeInstalled ? [] : ['msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll'],
+            }
           case 'winfsp_status':
             return {
               installed: state.winfspInstalled,
@@ -154,7 +160,7 @@ async function mockTauri(page: Page, options: { remote?: boolean; winfspInstalle
         }
       },
     }
-  }, { remote: Boolean(options.remote), winfspInstalled: options.winfspInstalled ?? true })
+  }, { remote: Boolean(options.remote), winfspInstalled: options.winfspInstalled ?? true, vcRuntimeInstalled: options.vcRuntimeInstalled ?? true })
 }
 
 test('unconfigured vault exposes passphrase, confirms risk and creates/unlocks', async ({ page }) => {
@@ -223,6 +229,20 @@ test('bundled WinFsp installer is offered and mount continues after installation
   expect(commands.indexOf('winfsp_install')).toBeGreaterThan(commands.indexOf('winfsp_status'))
   expect(commands.indexOf('mount_start')).toBeGreaterThan(commands.indexOf('winfsp_install'))
   await expect(page.locator('#notice')).toContainText('T:')
+})
+
+test('missing VC++ runtime shows reminder before Telegram sign-in', async ({ page }) => {
+  await mockTauri(page, { vcRuntimeInstalled: false })
+  await page.goto('/')
+  await expect(page.locator('#notice')).toContainText('Visual C++')
+  await page.locator('a[href="#settings"]').click()
+  await page.locator('[data-settings-action="login"]').click()
+  const login = page.locator('#login-dialog')
+  await expect(login).toBeVisible()
+  const hint = login.locator('[data-login-vc-hint]')
+  await expect(hint).toBeVisible()
+  await expect(hint).toContainText('Visual C++')
+  await expect(hint).toContainText('learn.microsoft.com')
 })
 
 test('settings navigation and search shortcut work', async ({ page }) => {

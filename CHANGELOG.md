@@ -2,6 +2,10 @@
 
 以下为本地版本里程碑，公开下载以实际发布的附件为准。 / These milestones describe local builds. Only published release assets are public downloads.
 
+## 0.1.15 — 2026-12-22
+
+- 安装包与便携版不再捆绑 Microsoft Visual C++ 运行库 DLL；安装器、便携包说明、登录窗口与启动提示会在缺少时提醒用户自行安装 x64 运行库。 / Bundled installers and portable packages no longer ship Microsoft Visual C++ runtime DLLs; installer, portable README, login window and startup notice remind users to install the x64 runtime when missing.
+
 ## 0.1.14 — 2026-12-21
 
 - 调整硬盘和纸飞机的透视、折线与小尺寸轮廓。 / Refined the drive and paper plane artwork across Windows icon sizes.

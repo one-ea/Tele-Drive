@@ -332,18 +332,18 @@ $adminId = Read-Host "测试管理员 ID"
 
 发布前先核对[原生依赖许可](NATIVE-DISTRIBUTION.md)。示例地址仅供说明，请替换为受控的 HTTPS 服务。
 
-发布打包脚本校验 `Cargo.toml`、`package.json` 与 `src-tauri/tauri.conf.json` 版本一致，把固定 TDLib 运行时（`tdjson.dll`、`legacy.dll`、OpenSSL 与 zlib DLL）和 x64 VC++ 运行时 DLL 暂存到 `src-tauri/resources/tdlib/`，同时校验固定 SHA-256 后把官方未修改的 `winfsp-2.2.26323.msi` 与上游 `License.txt` 暂存到 `src-tauri/resources/winfsp/`，再构建 NSIS 安装包、便携 ZIP 与独立 CLI。脚本在 `finally` 中清理暂存二进制；输出目录默认为 `release/v<version>/`，包含 `SHA256SUMS.txt`、Ed25519 签名更新清单 `tele-drive-update.json` 和 `release-public-key.json`，末尾自动运行 `update-check --artifact-dir` 验证签名与全部产物摘要。`-WinFspMsi` 可指向其他位置的同哈希官方 MSI（其同目录须有同哈希 `License.txt`）。
+发布打包脚本校验 `Cargo.toml`、`package.json` 与 `src-tauri/tauri.conf.json` 版本一致，把固定 TDLib 运行时（`tdjson.dll`、`legacy.dll`、OpenSSL 与 zlib DLL）暂存到 `src-tauri/resources/tdlib/`，不复制或捆绑 Microsoft Visual C++ 运行库，同时校验固定 SHA-256 后把官方未修改的 `winfsp-2.2.26323.msi` 与上游 `License.txt` 暂存到 `src-tauri/resources/winfsp/`，再构建 NSIS 安装包、便携 ZIP 与独立 CLI。脚本在 `finally` 中清理暂存二进制；输出目录默认为 `release/v<version>/`，包含 `SHA256SUMS.txt`、Ed25519 签名更新清单 `tele-drive-update.json` 和 `release-public-key.json`，末尾自动运行 `update-check --artifact-dir` 验证签名与全部产物摘要。`-WinFspMsi` 可指向其他位置的同哈希官方 MSI（其同目录须有同哈希 `License.txt`）。
 
 ```powershell
 # 首次生成签名材料时使用独立安全目录；后续构建沿用原密钥。
 cargo run -p tele-drive-cli -- release-keygen --private-key .local\release-private-key.json --public-key .local\release-public-key.json
 pwsh -File scripts\package-release.ps1 -SigningKey .local\release-private-key.json -BaseUrl https://releases.example.com/tele-drive
-.\release\v0.1.14\tele-drive-0.1.14-x64-cli.exe update-check --manifest .\release\v0.1.14\tele-drive-update.json --public-key .\release\v0.1.14\release-public-key.json --current-version 0.1.14 --artifact-dir .\release\v0.1.14
+.\release\v0.1.15\tele-drive-0.1.15-x64-cli.exe update-check --manifest .\release\v0.1.15\tele-drive-update.json --public-key .\release\v0.1.15\release-public-key.json --current-version 0.1.15 --artifact-dir .\release\v0.1.15
 ```
 
 更新清单只接受 HTTPS 更新源（回环 HTTP 仅用于本地测试），重定向终址也会复查；清单包含版本、渠道、发布时间、说明与产物列表，每个产物固定 `kind`、`name`、`platform`、`sha256`、`size` 与可选 `url`。`update-fetch` 把未完成内容写入 `<name>.part`，中断后用 `Range` 续传并校验 `Content-Range`，完成后验证精确大小与 SHA-256 再原子改名；已存在且摘要一致的文件直接复用，不一致则拒绝覆盖。`update-install`（桌面 `update_install`）在验证签名、版本与摘要后仅启动 `installer` 类型产物：Windows 以分离进程启动，`--silent` / 桌面按钮传入 NSIS `/S /UPDATE /R`（`/UPDATE` 表示覆盖现有安装并保留数据/快捷方式，`/R` 使安装成功后重启新版本），桌面端启动后退出应用；已是最新版本、摘要不符或非安装器产物时拒绝启动，`--no-launch` 可只下载校验。桌面端“设置 → 更新”可保存清单地址/路径与受信任公钥文件，手动检查或在启动时静默检查；检查本身只提示签名验证通过的新版本。“下载更新（支持续传）”调用桌面 `update_fetch`，只下载并校验到仓库 `updates/`，中断后保留 `.part` 并在再次点击时通过 `Range` 续传；“下载并安装更新”按钮需黄色风险确认后才会下载并启动安装器。
 
-NSIS 安装包按当前用户安装到独立程序目录，TDLib 运行时位于安装目录的 `tdlib/` 子目录，WinFsp 官方安装包与 `License.txt` 位于安装目录的 `winfsp/` 子目录；便携 ZIP 把 `tdjson.dll` 及依赖 DLL 放在 `Tele-Drive.exe` 同目录，并把 `winfsp/winfsp-2.2.26323.msi` 与 `winfsp/License.txt` 随包附带。桌面端登录时按“显式路径 → 界面设置 → `TELE_DRIVE_TDLIB` → 可执行文件同目录 `tdjson.dll` → 同目录 `tdlib/tdjson.dll` → 资源目录候选”的顺序解析 TDLib，安装包和便携包无需手工填写路径即可使用随包运行时；挂载组件则按“可执行文件目录 `winfsp/` → 资源目录 `winfsp/`”查找 `winfsp-2.2.26323.msi`。诊断导出同样探测随包 TDLib。卸载不删除 `%APPDATA%\com.teledrive.desktop` 下的仓库、暂存、同步状态、保险库与设置（交互式卸载勾选“删除应用程序数据”时由安装器一并清理；静默卸载保持用户数据），也不卸载系统级 WinFsp；完整发布边界与验证记录见 [验证范围](VALIDATION.md)。
+NSIS 安装包按当前用户安装到独立程序目录，TDLib 运行时位于安装目录的 `tdlib/` 子目录，Microsoft Visual C++ 2015–2022 Redistributable (x64) 需由用户另行安装（应用登录和安装器会提醒），WinFsp 官方安装包与 `License.txt` 位于安装目录的 `winfsp/` 子目录；便携 ZIP 把 `tdjson.dll` 及依赖 DLL 放在 `Tele-Drive.exe` 同目录，并把 `winfsp/winfsp-2.2.26323.msi` 与 `winfsp/License.txt` 随包附带。桌面端登录时按“显式路径 → 界面设置 → `TELE_DRIVE_TDLIB` → 可执行文件同目录 `tdjson.dll` → 同目录 `tdlib/tdjson.dll` → 资源目录候选”的顺序解析 TDLib，安装包和便携包无需手工填写路径即可使用随包运行时；挂载组件则按“可执行文件目录 `winfsp/` → 资源目录 `winfsp/`”查找 `winfsp-2.2.26323.msi`。诊断导出同样探测随包 TDLib。卸载不删除 `%APPDATA%\com.teledrive.desktop` 下的仓库、暂存、同步状态、保险库与设置（交互式卸载勾选“删除应用程序数据”时由安装器一并清理；静默卸载保持用户数据），也不卸载系统级 WinFsp；完整发布边界与验证记录见 [验证范围](VALIDATION.md)。
 
 ### NSIS 安装路径、覆盖升级与卸载清理
 
