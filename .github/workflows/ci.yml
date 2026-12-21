@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install native headers for binding generation
+        shell: pwsh
+        run: |
+          .\scripts\setup-native.ps1 -Libclang
+          $clang = (Get-ChildItem .local/libclang -Recurse -Filter libclang.dll | Select-Object -First 1).DirectoryName
+          if (-not $clang) { throw 'libclang.dll was not found' }
+          "LIBCLANG_PATH=$clang" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Install frontend dependencies
+        run: npm ci
+      - name: Check Rust formatting
+        run: cargo fmt --all -- --check
+      - name: Test Rust workspace
+        run: cargo test --workspace
+      - name: Lint Rust workspace
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Build frontend
+        run: npm run build
+      - name: Install Playwright Chromium
+        run: npx playwright install chromium
+      - name: Run UI tests
+        run: npm run test:ui

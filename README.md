@@ -4,6 +4,7 @@
 <p align="center">
   <img alt="Version 0.1.14" src="https://img.shields.io/badge/version-0.1.14-214e81?style=flat-square" />
   <img alt="Windows 10/11 x64" src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078d7?style=flat-square" />
+  <a href="https://github.com/one-ea/Tele-Drive/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/one-ea/Tele-Drive/actions/workflows/ci.yml/badge.svg?branch=main" /></a>
   <a href="LICENSE"><img alt="GPL-3.0-only" src="https://img.shields.io/badge/license-GPL--3.0--only-436953?style=flat-square" /></a>
 </p>
 
@@ -30,7 +31,7 @@ Tele-Drive 把 Telegram 私密超级群中的文件按目录整理起来。你�
 
 ### 安装与升级
 
-当前源码版本 **0.1.14**，适用于 Windows 10/11 x64。完成[本地构建](docs/DEVELOPMENT.md#release)后，文件位于 `release/v0.1.14/`。源码包不含安装程序。公开分发二进制前需完成[依赖许可核对](docs/NATIVE-DISTRIBUTION.md)。
+当前源码版本 **0.1.14**，适用于 Windows 10/11 x64。公开[源码发布](https://github.com/one-ea/Tele-Drive/releases/tag/v0.1.14)可从 GitHub 获取。完成[本地构建](docs/DEVELOPMENT.md#release)后，文件位于 `release/v0.1.14/`。源码包不含安装程序。公开分发二进制前需完成[依赖许可核对](docs/NATIVE-DISTRIBUTION.md)与代码签名。
 
 | 用途 | 文件 | 使用方法 |
 | --- | --- | --- |
@@ -106,7 +107,7 @@ The question behind the project is simple: **when the copy dialog closes, where 
 
 ### Install and upgrade
 
-Version **0.1.14** targets Windows 10/11 x64. The [packaging process](docs/DEVELOPMENT.md#release) creates the following files in `release/v0.1.14/`. Source archives exclude binaries. Public binary distribution is pending [dependency license review](docs/NATIVE-DISTRIBUTION.md). See the [changelog](CHANGELOG.md) and [security policy](SECURITY.md).
+Version **0.1.14** targets Windows 10/11 x64. Download the public source snapshot from the [v0.1.14 release](https://github.com/one-ea/Tele-Drive/releases/tag/v0.1.14). The [packaging process](docs/DEVELOPMENT.md#release) creates the following files in `release/v0.1.14/` locally. Source archives exclude binaries. Binary distribution remains pending [dependency license review](docs/NATIVE-DISTRIBUTION.md) and code signing. See the [changelog](CHANGELOG.md) and [security policy](SECURITY.md).
 
 | Choose | File | How to run it |
 | --- | --- | --- |
