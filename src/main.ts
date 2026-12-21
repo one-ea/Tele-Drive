@@ -264,8 +264,6 @@ type DesktopStatus = {
 
 type WinfspStatus = {
   installed?: boolean
-  bundled_installer?: boolean
-  bundled_version?: string
 }
 
 type VcRuntimeStatus = {
@@ -307,7 +305,6 @@ let auditSchedules: BackupAuditSchedule[] = []
 let winfspStatus: WinfspStatus = {}
 let vcRuntimeStatus: VcRuntimeStatus = {}
 let vcRuntimeNoticeShown = false
-let winfspInstallInProgress = false
 
 let localTasks: LocalTask[] = []
 let jobs: RemoteJob[] = []
@@ -391,14 +388,6 @@ function applyTheme() {
 function friendlyError(error: unknown): string {
   const text = String(error)
   if (text.includes('vc_runtime_missing')) return t('error.vc_runtime_missing')
-  if (text.includes('winfsp_msi_missing')) return t('error.winfsp_msi_missing')
-  if (text.includes('winfsp_cancelled')) return t('error.winfsp_cancelled')
-  if (text.includes('winfsp_busy')) return t('error.winfsp_busy')
-  if (text.includes('winfsp_timeout')) return t('error.winfsp_timeout')
-  if (text.includes('winfsp_install_failed')) {
-    const code = text.split(':')[1] ?? '?'
-    return t('error.winfsp_install_failed', { code })
-  }
   if (text.includes('winfsp_missing') || text.includes('error.winfsp')) return t('error.winfsp_missing')
   if (text.includes('login_required')) return t('error.login_required')
   if (text.includes('repository_busy')) return t('error.repository_busy')
@@ -1778,52 +1767,34 @@ function applyWinfspStatus() {
     if (winfspStatus.installed === true) {
       status.textContent = t('settings.mount.componentInstalled')
     } else if (winfspStatus.installed === false) {
-      status.textContent = winfspStatus.bundled_installer === true
-        ? t('settings.mount.componentMissingBundle', { version: winfspStatus.bundled_version ?? '2.2.26323' })
-        : t('settings.mount.componentMissingNoBundle')
+      status.textContent = t('settings.mount.componentMissing')
     } else {
       status.textContent = t('settings.mount.componentUnknown')
     }
   }
-  const install = document.querySelector<HTMLButtonElement>('[data-settings-action="winfsp-install"]')
-  if (install) {
-    install.hidden = !(winfspStatus.installed === false && winfspStatus.bundled_installer === true)
-    install.disabled = isMounted()
+  const download = document.querySelector<HTMLButtonElement>('[data-settings-action="winfsp-download"]')
+  if (download) download.hidden = winfspStatus.installed !== false
+}
+
+function openWinfspDownload() {
+  if (invoke) {
+    void invoke('open_winfsp_site').catch((error) => {
+      showNotice(t('notice.openFailed', { error: friendlyError(error) }))
+    })
+  } else {
+    window.open('https://winfsp.dev/', '_blank', 'noopener,noreferrer')
   }
 }
 
-function confirmWinfspInstall(afterInstall?: () => void) {
-  if (!invoke) {
-    showNotice(t('notice.actionUnavailable'))
-    return
-  }
-  const version = winfspStatus.bundled_version ?? '2.2.26323'
+function confirmWinfspMissing() {
   openRiskDialog({
-    level: 'yellow',
-    title: t('risk.winfspInstall.title'),
-    body: t('risk.winfspInstall.body', { version }),
-    action: t('risk.winfspInstall.action'),
-    risk: t('risk.winfspInstall.level'),
-    onConfirm: () => void installWinfsp(afterInstall),
+    level: 'green',
+    title: t('risk.winfspMissing.title'),
+    body: t('risk.winfspMissing.body'),
+    action: t('risk.winfspMissing.action'),
+    risk: t('risk.winfspMissing.level'),
+    onConfirm: () => openWinfspDownload(),
   })
-}
-
-async function installWinfsp(afterInstall?: () => void) {
-  if (!invoke || winfspInstallInProgress) return
-  winfspInstallInProgress = true
-  showNotice(t('notice.winfspInstalling'))
-  try {
-    await invoke('winfsp_install')
-    winfspStatus = { ...winfspStatus, installed: true }
-    applyWinfspStatus()
-    showNotice(t('notice.winfspInstalled'))
-    afterInstall?.()
-  } catch (error) {
-    showNotice(t('notice.winfspInstallFailed', { error: friendlyError(error) }))
-    await refreshWinfspStatus()
-  } finally {
-    winfspInstallInProgress = false
-  }
 }
 
 function confirmMountStart() {
@@ -1842,20 +1813,14 @@ function confirmMountStart() {
   })
 }
 
-async function startMount(drive: string, options: { skipWinfspCheck?: boolean } = {}) {
+async function startMount(drive: string) {
   if (!invoke) return
   uiSettings.mountpoint = drive || uiSettings.mountpoint
   await persistUiSettings()
-  if (!options.skipWinfspCheck) {
-    const status = await refreshWinfspStatus()
-    if (status && status.installed === false) {
-      if (status.bundled_installer === true) {
-        confirmWinfspInstall(() => void startMount(uiSettings.mountpoint, { skipWinfspCheck: true }))
-      } else {
-        showNotice(t('notice.mountFailed', { error: friendlyError('winfsp_msi_missing') }))
-      }
-      return
-    }
+  const status = await refreshWinfspStatus()
+  if (status && status.installed === false) {
+    confirmWinfspMissing()
+    return
   }
   try {
     await invoke('mount_start', { dataDir: await repositoryRoot(), mountpoint: uiSettings.mountpoint })
@@ -2813,7 +2778,7 @@ function render() {
         <div class="mount-status"><span>${escapeHtml(t('settings.mount.title'))}</span><strong data-setting-mount>${escapeHtml(t('settings.mount.unmounted'))}</strong></div>
       </div>
       <p class="settings-hint">${escapeHtml(t('settings.mount.hint'))}</p>
-      <div class="setting-row"><div><strong>${escapeHtml(t('settings.mount.component'))}</strong><span data-setting-winfsp>${escapeHtml(t('settings.mount.componentUnknown'))}</span></div><button class="setting-button inline" type="button" data-settings-action="winfsp-install" hidden><span>${escapeHtml(t('settings.mount.componentInstall'))}</span></button></div>
+      <div class="setting-row"><div><strong>${escapeHtml(t('settings.mount.component'))}</strong><span data-setting-winfsp>${escapeHtml(t('settings.mount.componentUnknown'))}</span></div><button class="setting-button inline" type="button" data-settings-action="winfsp-download" hidden><span>${escapeHtml(t('settings.mount.componentDownload'))}</span></button></div>
       <p class="settings-hint">${escapeHtml(t('settings.mount.componentHint'))}</p>
       <p class="settings-hint settings-attribution">WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos · <button class="link-button" type="button" data-open-winfsp-link>github.com/winfsp/winfsp</button></p>
       <label class="setting-toggle"><input type="checkbox" id="setting-auto-mount" /><span><strong>${escapeHtml(t('settings.mount.autoTitle'))}</strong><em>${escapeHtml(t('settings.mount.autoSub'))}</em></span></label>
@@ -2926,9 +2891,8 @@ function render() {
     } else if (action === 'mount-stop') {
       settings.close()
       confirmMountStop()
-    } else if (action === 'winfsp-install') {
-      settings.close()
-      confirmWinfspInstall()
+    } else if (action === 'winfsp-download') {
+      openWinfspDownload()
     } else if (action === 'trash-open') {
       settings.close()
       openTrashDialog()

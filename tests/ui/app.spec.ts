@@ -143,13 +143,10 @@ async function mockTauri(page: Page, options: { remote?: boolean; winfspInstalle
           case 'winfsp_status':
             return {
               installed: state.winfspInstalled,
-              bundled_installer: true,
-              bundled_version: '2.2.26323',
+              download_url: 'https://winfsp.dev/',
             }
-          case 'winfsp_install':
-            state.winfspInstalled = true
-            return { status: 'installed', version: '2.2.26323' }
           case 'open_winfsp_repository':
+          case 'open_winfsp_site':
             return null
           case 'mount_start':
             return { status: 'mounted', mountpoint: args?.mountpoint ?? 'T:' }
@@ -201,14 +198,15 @@ test('unconfigured vault exposes passphrase, confirms risk and creates/unlocks',
   await expect(page.locator('[data-settings-action="vault-lock"]')).toBeHidden()
 })
 
-test('bundled WinFsp installer is offered and mount continues after installation', async ({ page }) => {
+test('missing WinFsp points to the official download page without auto-install', async ({ page }) => {
   await mockTauri(page, { winfspInstalled: false })
   await page.goto('/')
   await page.locator('a[href="#settings"]').click()
   await expect(page.locator('#settings-dialog')).toContainText('WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos')
-  const component = page.locator('[data-setting-winfsp]')
-  await expect(component).toContainText('2.2.26323')
-  await expect(page.locator('[data-settings-action="winfsp-install"]')).toBeVisible()
+  await expect(page.locator('[data-setting-winfsp]')).toContainText('winfsp.dev')
+  const downloadButton = page.locator('[data-settings-action="winfsp-download"]')
+  await expect(downloadButton).toBeVisible()
+  await downloadButton.click()
   await page.locator('[data-open-winfsp-link]').click()
 
   await page.locator('[data-settings-action="mount-start"]').click()
@@ -216,19 +214,19 @@ test('bundled WinFsp installer is offered and mount continues after installation
   await expect(risk).toBeVisible()
   await expect(risk).not.toContainText('WinFsp')
   await risk.locator('[data-risk-confirm]').click()
-  await expect(risk).toContainText('WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos')
+  await expect(risk).toContainText('WinFsp')
+  await expect(risk).toContainText('winfsp.dev')
   await expect(risk).toContainText('https://github.com/winfsp/winfsp')
   await risk.locator('[data-risk-confirm]').click()
 
   await expect.poll(async () => {
     const calls = await page.evaluate(() => window.__testState.calls)
     return calls.map((call: { cmd: string }) => call.cmd)
-  }).toEqual(expect.arrayContaining(['open_winfsp_repository', 'winfsp_status', 'winfsp_install', 'mount_start']))
+  }).toEqual(expect.arrayContaining(['open_winfsp_repository', 'open_winfsp_site', 'winfsp_status']))
   const calls = await page.evaluate(() => window.__testState.calls)
   const commands = calls.map((call: { cmd: string }) => call.cmd)
-  expect(commands.indexOf('winfsp_install')).toBeGreaterThan(commands.indexOf('winfsp_status'))
-  expect(commands.indexOf('mount_start')).toBeGreaterThan(commands.indexOf('winfsp_install'))
-  await expect(page.locator('#notice')).toContainText('T:')
+  expect(commands).not.toContain('winfsp_install')
+  expect(commands).not.toContain('mount_start')
 })
 
 test('missing VC++ runtime shows reminder before Telegram sign-in', async ({ page }) => {

@@ -9,7 +9,7 @@
 ## 环境
 
 - Rust 1.89 或更新版本，Windows 使用 MSVC 工具链和 Visual Studio C++ 构建工具。
-- 可选挂载功能需要 Windows x64、WinFsp 运行库，以及编译时可加载的 libclang。发布包（NSIS 安装包与便携 ZIP）自 0.1.11 起随包附带官方 WinFsp 2.2.26323 安装包，首次挂载或点击设置中的“安装组件”时由应用请求管理员授权安装；源码开发环境可执行 `scripts/setup-native.ps1 -WinFsp` 下载固定 MSI 后手动安装，或从 <https://winfsp.dev/> 安装。
+- 可选挂载功能需要 Windows x64、WinFsp 运行库，以及编译时可加载的 libclang。发布包不附带 WinFsp 安装包；缺少时应用会提示用户从官方下载页 <https://winfsp.dev/> 安装。开发或测试挂载前也请先从该页面安装 WinFsp（或手动运行官方 MSI）。
 - 桌面开发还需要 Node.js、npm 和 WebView2。完整检查步骤见[贡献指南](../CONTRIBUTING.md)。
 
 ## 构建与检查
@@ -66,7 +66,7 @@ npm run dev        # 浏览器预览，不调用 IPC、不读取仓库
 npm run tauri dev  # Tauri 窗口，读取真实仓库并启用托盘
 ```
 
-桌面端通过 `crates/cli` 提供的 `tele_drive_cli` 共享服务库复用 CLI 的 TDLib 会话、多片传输、恢复包与 WinFsp 挂载实现；`crates/cli` 同时构建 `tele-drive` 二进制。Windows x64 上桌面启用 CLI 的 `mount` 特性，需要 `LIBCLANG_PATH`（`scripts/dev.ps1` 会自动指向 `.local/libclang`）和 WinFsp 头文件；WinFsp 运行库通过延迟加载链接，未安装驱动时应用仍可启动，仅挂载会失败。发布包附带官方 WinFsp MSI（`winfsp/winfsp-2.2.26323.msi`），桌面端可通过 `winfsp_status` / `winfsp_install` 按需请求 UAC 安装；源码开发构建在 `src-tauri/resources/winfsp/` 中找不到 MSI 时提示自行安装。
+桌面端通过 `crates/cli` 提供的 `tele_drive_cli` 共享服务库复用 CLI 的 TDLib 会话、多片传输、恢复包与 WinFsp 挂载实现；`crates/cli` 同时构建 `tele-drive` 二进制。Windows x64 上桌面启用 CLI 的 `mount` 特性，需要 `LIBCLANG_PATH`（`scripts/dev.ps1` 会自动指向 `.local/libclang`）和 WinFsp 头文件；WinFsp 运行库通过延迟加载链接，未安装驱动时应用仍可启动，仅挂载会失败。发布包不附带 WinFsp 安装包；桌面端通过 `winfsp_status` 检测运行库，缺少时显示官方下载提醒并可通过 `open_winfsp_site` 打开 <https://winfsp.dev/>，不会请求管理员授权或自动安装。
 
 Tauri 命令集中登记在 `src-tauri/src/lib.rs`：
 
@@ -103,7 +103,7 @@ Tauri 命令集中登记在 `src-tauri/src/lib.rs`：
 | `open_local_in_explorer` | 将本地文件导出到 `downloads/` 并定位 |
 | `recovery_export` / `recovery_inspect` | 从 SQLite 导出恢复包、只读检查恢复包 |
 | `admin_check` | 只读核对指定用户在当前存储空间的角色与话题管理权限 |
-| `winfsp_status` / `winfsp_install` / `open_winfsp_repository` | 查询 WinFsp 与随包安装包状态、请求管理员授权安装随包官方 MSI、在默认浏览器打开 WinFsp 仓库链接 |
+| `winfsp_status` / `open_winfsp_repository` / `open_winfsp_site` | 查询 WinFsp 是否已安装，并在默认浏览器打开 WinFsp 仓库链接或官方下载页 |
 | `mount_start` / `mount_stop` / `mount_status` | 启动/停止可写 WinFsp 盘符（写入进入本地暂存）与状态查询 |
 
 仓库根目录由 `appDataDir()/repository` 解析，也可显式传入 `dataDir`。桌面约定路径位于仓库内：`telegram/space.json`、`telegram/catalogue.json`、`telegram/uploads/<job>.json`、`telegram/desktop-jobs.json`、`downloads/`。代理凭据只保存在本机环境变量中，`desktop_status` 仅报告是否引用了凭据变量，不读取也不返回变量名或值。`check_network` 只证明本机可以建立 TCP 连接，不代表 Telegram 会话可用，界面文案必须保留该区别。
@@ -150,7 +150,7 @@ CLI 已支持简体中文和英文，默认跟随系统语言。命令行 `--lan
 
 挂载使用仓库独占锁，挂载期间其他 CLI/桌面写入命令无法操作同一仓库；桌面端会显示盘符标记并禁用写入入口。`workspace` 命令可查看暂存条目及其 `dirty/pending/uploading/uploaded/failed` 状态。桌面端在本地列表展示暂存状态，并通过“上传到空间”把暂存文件交给远端上传队列，成功后标记为 `uploaded`，失败保留回执可重试。既有本地路径仍按 Unicode 小写键比较；导入和映射名称使用 NFC 归一化后的小写键。暂存层尚未实现跨设备墓碑。
 
-桌面端挂载组件流程：打开“设置 → 外观与挂载”时会调用 `winfsp_status` 显示“已安装 / 未安装 · 随应用附带官方 2.2.26323 安装包”，并按 WinFsp FLOSS 例外始终展示 “WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos” 与可点击的 `github.com/winfsp/winfsp` 链接。若未安装，点击“挂载存储盘”会在原有黄色挂载确认后弹出 WinFsp 安装确认；点击“安装组件”也会直接弹出同一确认。确认后 `winfsp_install` 以 `ShellExecuteExW("runas")` 调用系统 `msiexec.exe /i "<install>\winfsp\winfsp-2.2.26323.msi" /qn /norestart`（UAC 授权一次），等待结束并复核 DLL 后继续挂载或提示成功；取消、安装冲突、超时和失败分别显示本地化错误。自动挂载/托盘挂载在缺少 WinFsp 时以 `winfsp_missing` 给出提示，不自动弹出 UAC；卸载 Tele-Drive 不会卸载系统级 WinFsp。CLI 独立可执行文件不附带 MSI，缺少 WinFsp 时返回 `error.winfsp_missing` 并提示从 winfsp.dev 安装。
+桌面端挂载组件流程：打开“设置 → 外观与挂载”时会调用 `winfsp_status` 显示“已安装 / 未安装 · 请从 winfsp.dev 下载安装”，并始终展示 “WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos” 与可点击的 `github.com/winfsp/winfsp` 链接；未安装时提供“打开下载页”按钮（`open_winfsp_site`，默认浏览器打开 <https://winfsp.dev/>）。若未安装，点击“挂载存储盘”会在原有黄色挂载确认后弹出 WinFsp 缺失提醒，说明需从官方下载页安装，确认后打开下载页；应用不会随包附带 MSI，也不会调用管理员安装。自动挂载/托盘挂载在缺少 WinFsp 时以 `winfsp_missing` 给出提示。卸载 Tele-Drive 不会卸载用户自行安装的系统级 WinFsp；CLI 独立可执行文件缺少 WinFsp 时返回 `error.winfsp_missing` 并提示从 winfsp.dev 安装。
 
 资源管理器式文件语义由真实 WinFsp 挂载测试覆盖：`fs::copy` 完整复制；目标已存在时以 `create_new` 创建会被拒绝且原内容保持不变；选择“保留两者”时通过 `name (2)` 创建新文件；取消复制后删除部分目标并保留源文件，部分目标进入回收站；选择“替换”时覆盖目标内容（已完成文件仍保留不可变原始版本供回收站/版本恢复）。`set_basic_info` 的创建、访问、写入与更改时间（Windows FILETIME）持久化到 `mount_timestamps` 表，重命名移动路径子树、删除清理时间戳、写入/截断更新写入与更改时间，卸载重启后仍保留；ACL、备用数据流、符号链接与稀疏属性按设计不保留。
 
@@ -332,25 +332,25 @@ $adminId = Read-Host "测试管理员 ID"
 
 发布前先核对[原生依赖许可](NATIVE-DISTRIBUTION.md)。示例地址仅供说明，请替换为受控的 HTTPS 服务。
 
-发布打包脚本校验 `Cargo.toml`、`package.json` 与 `src-tauri/tauri.conf.json` 版本一致，把固定 TDLib 运行时（`tdjson.dll`、`legacy.dll`、OpenSSL 与 zlib DLL）暂存到 `src-tauri/resources/tdlib/`，不复制或捆绑 Microsoft Visual C++ 运行库，同时校验固定 SHA-256 后把官方未修改的 `winfsp-2.2.26323.msi` 与上游 `License.txt` 暂存到 `src-tauri/resources/winfsp/`，再构建 NSIS 安装包、便携 ZIP 与独立 CLI。脚本在 `finally` 中清理暂存二进制；输出目录默认为 `release/v<version>/`，包含 `SHA256SUMS.txt`、Ed25519 签名更新清单 `tele-drive-update.json` 和 `release-public-key.json`，末尾自动运行 `update-check --artifact-dir` 验证签名与全部产物摘要。`-WinFspMsi` 可指向其他位置的同哈希官方 MSI（其同目录须有同哈希 `License.txt`）。
+发布打包脚本校验 `Cargo.toml`、`package.json` 与 `src-tauri/tauri.conf.json` 版本一致，把固定 TDLib 运行时（`tdjson.dll`、`legacy.dll`、OpenSSL 与 zlib DLL）暂存到 `src-tauri/resources/tdlib/`，不复制或捆绑 Microsoft Visual C++ 运行库与 WinFsp 安装包，再构建 NSIS 安装包、便携 ZIP 与独立 CLI。脚本在 `finally` 中清理暂存二进制；输出目录默认为 `release/v<version>/`，包含 `SHA256SUMS.txt`、Ed25519 签名更新清单 `tele-drive-update.json` 和 `release-public-key.json`，末尾自动运行 `update-check --artifact-dir` 验证签名与全部产物摘要。
 
 ```powershell
 # 首次生成签名材料时使用独立安全目录；后续构建沿用原密钥。
 cargo run -p tele-drive-cli -- release-keygen --private-key .local\release-private-key.json --public-key .local\release-public-key.json
 pwsh -File scripts\package-release.ps1 -SigningKey .local\release-private-key.json -BaseUrl https://releases.example.com/tele-drive
-.\release\v0.1.15\tele-drive-0.1.15-x64-cli.exe update-check --manifest .\release\v0.1.15\tele-drive-update.json --public-key .\release\v0.1.15\release-public-key.json --current-version 0.1.15 --artifact-dir .\release\v0.1.15
+.\release\v0.1.16\tele-drive-0.1.16-x64-cli.exe update-check --manifest .\release\v0.1.16\tele-drive-update.json --public-key .\release\v0.1.16\release-public-key.json --current-version 0.1.16 --artifact-dir .\release\v0.1.16
 ```
 
 更新清单只接受 HTTPS 更新源（回环 HTTP 仅用于本地测试），重定向终址也会复查；清单包含版本、渠道、发布时间、说明与产物列表，每个产物固定 `kind`、`name`、`platform`、`sha256`、`size` 与可选 `url`。`update-fetch` 把未完成内容写入 `<name>.part`，中断后用 `Range` 续传并校验 `Content-Range`，完成后验证精确大小与 SHA-256 再原子改名；已存在且摘要一致的文件直接复用，不一致则拒绝覆盖。`update-install`（桌面 `update_install`）在验证签名、版本与摘要后仅启动 `installer` 类型产物：Windows 以分离进程启动，`--silent` / 桌面按钮传入 NSIS `/S /UPDATE /R`（`/UPDATE` 表示覆盖现有安装并保留数据/快捷方式，`/R` 使安装成功后重启新版本），桌面端启动后退出应用；已是最新版本、摘要不符或非安装器产物时拒绝启动，`--no-launch` 可只下载校验。桌面端“设置 → 更新”可保存清单地址/路径与受信任公钥文件，手动检查或在启动时静默检查；检查本身只提示签名验证通过的新版本。“下载更新（支持续传）”调用桌面 `update_fetch`，只下载并校验到仓库 `updates/`，中断后保留 `.part` 并在再次点击时通过 `Range` 续传；“下载并安装更新”按钮需黄色风险确认后才会下载并启动安装器。
 
-NSIS 安装包按当前用户安装到独立程序目录，TDLib 运行时位于安装目录的 `tdlib/` 子目录，Microsoft Visual C++ 2015–2022 Redistributable (x64) 需由用户另行安装（应用登录和安装器会提醒），WinFsp 官方安装包与 `License.txt` 位于安装目录的 `winfsp/` 子目录；便携 ZIP 把 `tdjson.dll` 及依赖 DLL 放在 `Tele-Drive.exe` 同目录，并把 `winfsp/winfsp-2.2.26323.msi` 与 `winfsp/License.txt` 随包附带。桌面端登录时按“显式路径 → 界面设置 → `TELE_DRIVE_TDLIB` → 可执行文件同目录 `tdjson.dll` → 同目录 `tdlib/tdjson.dll` → 资源目录候选”的顺序解析 TDLib，安装包和便携包无需手工填写路径即可使用随包运行时；挂载组件则按“可执行文件目录 `winfsp/` → 资源目录 `winfsp/`”查找 `winfsp-2.2.26323.msi`。诊断导出同样探测随包 TDLib。卸载不删除 `%APPDATA%\com.teledrive.desktop` 下的仓库、暂存、同步状态、保险库与设置（交互式卸载勾选“删除应用程序数据”时由安装器一并清理；静默卸载保持用户数据），也不卸载系统级 WinFsp；完整发布边界与验证记录见 [验证范围](VALIDATION.md)。
+NSIS 安装包按当前用户安装到独立程序目录，TDLib 运行时位于安装目录的 `tdlib/` 子目录，Microsoft Visual C++ 2015–2022 Redistributable (x64) 与可选的 WinFsp 需由用户另行安装（应用登录/挂载流程、安装器和便携包说明会提醒，设置中保留 WinFsp 版权与仓库链接）；便携 ZIP 把 `tdjson.dll` 及依赖 DLL 放在 `Tele-Drive.exe` 同目录，不再附带 `winfsp/` 目录。桌面端登录时按“显式路径 → 界面设置 → `TELE_DRIVE_TDLIB` → 可执行文件同目录 `tdjson.dll` → 同目录 `tdlib/tdjson.dll` → 资源目录候选”的顺序解析 TDLib，安装包和便携包无需手工填写路径即可使用随包运行时。诊断导出同样探测随包 TDLib。卸载不删除 `%APPDATA%\com.teledrive.desktop` 下的仓库、暂存、同步状态、保险库与设置（交互式卸载勾选“删除应用程序数据”时由安装器一并清理；静默卸载保持用户数据），也不卸载用户自行安装的系统级 WinFsp；完整发布边界与验证记录见 [验证范围](VALIDATION.md)。
 
 ### NSIS 安装路径、覆盖升级与卸载清理
 
 - `src-tauri/tauri.conf.json` 的 `bundle.windows.nsis.template` 指向 `src-tauri/nsis/installer.nsi`（基于 Tauri CLI 2.11.5 模板的本地修订），并配置 `installerHooks: nsis/hooks.nsh` 与中英文自定义语言文件 `nsis/languages/*.nsh`。
 - 安装路径规范化：`.onInit`、目录选择完成后的 `NSIS_HOOK_PREINSTALL` 及旧版卸载路径调用共用 `NormalizeTeleDriveInstallDir`；把 `/` 归一为 `\`、去除首尾空格/换行/引号与末尾分隔符、校验 `X:\...` 本地绝对路径并检查固定磁盘类型；根目录及 `$WINDIR`、`$SYSDIR`、`$PROGRAMFILES*`、`$LOCALAPPDATA`、`$APPDATA`、`$PROFILE` 等共享/系统目录一律回退到默认 `%LOCALAPPDATA%\Tele-Drive`。规范化后的路径写入 `HKCU\Software\Tele-Drive\Tele-Drive`、卸载登记与卸载器，升级时复用该路径。
 - 覆盖升级：图形界面检测到旧版本时默认选中“覆盖安装（保留用户数据，不先卸载）”，也可手动选择“先卸载旧版本再安装”；静默/自动更新使用 `/S /UPDATE /R`。`NSIS_HOOK_PREINSTALL` 在已停止运行中的旧实例后按安装清单覆盖文件，保留目录内清单以外的文件。
-- 卸载清理：安装器按清单删除 `tdlib/` 与 `winfsp/` 中的随包资源，删除根文件并仅在目录为空时移除安装目录（不删除用户自定义目录中的无关文件）；非更新模式下删除 `HKCU\Software\Tele-Drive`（含安装路径与安装器语言）、`HKCU\...\Uninstall\Tele-Drive`、`HKCU\...\Run\TeleDriveDesktop` 与旧值 `Tele-Drive`，以及开始菜单/桌面快捷方式和 AppUserModelId。`%APPDATA%\com.teledrive.desktop` 默认保留，交互式卸载的“删除应用程序数据”复选框会同时移除 `%APPDATA%` 与 `%LOCALAPPDATA%` 下的 `com.teledrive.desktop`。
+- 卸载清理：安装器按清单删除 `tdlib/` 中的随包资源，删除根文件并仅在目录为空时移除安装目录（不删除用户自定义目录中的无关文件）；非更新模式下删除 `HKCU\Software\Tele-Drive`（含安装路径与安装器语言）、`HKCU\...\Uninstall\Tele-Drive`、`HKCU\...\Run\TeleDriveDesktop` 与旧值 `Tele-Drive`，以及开始菜单/桌面快捷方式和 AppUserModelId。`%APPDATA%\com.teledrive.desktop` 默认保留，交互式卸载的“删除应用程序数据”复选框会同时移除 `%APPDATA%` 与 `%LOCALAPPDATA%` 下的 `com.teledrive.desktop`。
 
 ## 脱敏活动日志
 

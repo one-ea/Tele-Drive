@@ -5,7 +5,6 @@ param(
     [string]$Notes = '',
     [string]$BaseUrl = '',
     [string]$TdlibBin = '',
-    [string]$WinFspMsi = '',
     [Parameter(Mandatory = $true)]
     [string]$SigningKey,
     [string]$OutputDir = '',
@@ -61,25 +60,6 @@ foreach ($dll in $dllNames) {
         throw "Missing TDLib runtime DLL: $candidate. Run scripts/setup-native.ps1 or pass -TdlibBin."
     }
 }
-if (-not $WinFspMsi) { $WinFspMsi = Join-Path $projectRoot '.local/winfsp/winfsp-2.2.26323.msi' }
-$WinFspMsi = Resolve-ProjectPath $WinFspMsi
-$winFspMsiName = 'winfsp-2.2.26323.msi'
-$winFspVersion = '2.2.26323'
-$winFspMsiSha256 = '36ce01f9eedbbe6842b7fb4bedc79d7d4f71983e8aceb6877b46a07b331c7e19'
-$winFspLicenseSha256 = '68ae2fa9d8e6110ebdc9a236beecf118e279f8a26530daf09c9e682c231f7879'
-if (-not (Test-Path -LiteralPath $WinFspMsi -PathType Leaf)) {
-    throw "Missing WinFsp installer: $WinFspMsi. Run scripts/setup-native.ps1 -WinFsp or pass -WinFspMsi."
-}
-if ((Get-FileHash -LiteralPath $WinFspMsi -Algorithm SHA256).Hash.ToLowerInvariant() -ne $winFspMsiSha256) {
-    throw "WinFsp installer checksum mismatch: $WinFspMsi must be the unmodified official v2.2 release."
-}
-$winFspLicense = Join-Path (Split-Path -Parent $WinFspMsi) 'License.txt'
-if (-not (Test-Path -LiteralPath $winFspLicense -PathType Leaf)) {
-    throw "Missing WinFsp License.txt next to $WinFspMsi. Run scripts/setup-native.ps1 -WinFsp."
-}
-if ((Get-FileHash -LiteralPath $winFspLicense -Algorithm SHA256).Hash.ToLowerInvariant() -ne $winFspLicenseSha256) {
-    throw "WinFsp License.txt checksum mismatch: $winFspLicense must match the pinned v2.2 license."
-}
 
 if (-not $OutputDir) { $OutputDir = Join-Path $projectRoot "release/v$Version" }
 $OutputDir = Resolve-ProjectPath $OutputDir
@@ -98,14 +78,6 @@ try {
             Copy-Item -LiteralPath $source -Destination $destination -Force
             $stagedDlls += $destination
         }
-        $winFspResourceDir = Join-Path $projectRoot 'src-tauri/resources/winfsp'
-        New-Item -ItemType Directory -Path $winFspResourceDir -Force | Out-Null
-        $stagedWinFspMsi = Join-Path $winFspResourceDir $winFspMsiName
-        Copy-Item -LiteralPath $WinFspMsi -Destination $stagedWinFspMsi -Force
-        $stagedDlls += $stagedWinFspMsi
-        $stagedWinFspLicense = Join-Path $winFspResourceDir 'License.txt'
-        Copy-Item -LiteralPath $winFspLicense -Destination $stagedWinFspLicense -Force
-        $stagedDlls += $stagedWinFspLicense
         if (-not $env:LIBCLANG_PATH) {
             $clangDirectory = Join-Path $projectRoot '.local/libclang/libclang-18.1.1.data/platlib/clang/native'
             if (Test-Path -LiteralPath (Join-Path $clangDirectory 'libclang.dll')) {
@@ -179,10 +151,6 @@ try {
     foreach ($dll in $dllNames) {
         Copy-Item -LiteralPath (Join-Path $TdlibBin $dll) -Destination (Join-Path $portableStage $dll)
     }
-    $portableWinFsp = Join-Path $portableStage 'winfsp'
-    New-Item -ItemType Directory -Path $portableWinFsp | Out-Null
-    Copy-Item -LiteralPath $WinFspMsi -Destination (Join-Path $portableWinFsp $winFspMsiName)
-    Copy-Item -LiteralPath $winFspLicense -Destination (Join-Path $portableWinFsp 'License.txt')
     Copy-Item -LiteralPath (Join-Path $projectRoot 'docs/THIRD-PARTY-NOTICES.md') -Destination (Join-Path $portableStage 'THIRD-PARTY-NOTICES.md')
     Copy-Item -LiteralPath (Join-Path $projectRoot 'LICENSE') -Destination (Join-Path $portableStage 'LICENSE')
     $portableReadme = @"
@@ -201,13 +169,12 @@ Prerequisites:
 - Microsoft Visual C++ 2015-2022 Redistributable (x64) is required by TDLib and
   is not bundled. Install it separately if missing:
   https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist
-- Drive-letter mounting uses the bundled official WinFsp $winFspVersion installer
-  under winfsp\; Tele-Drive prompts for administrator approval and installs it
-  on first mount (or from Settings > Drive letter). WinFsp is not required until
-  then; you may also install it separately from https://winfsp.dev/.
+- Drive-letter mounting requires WinFsp, which is not bundled. If it is missing,
+  Tele-Drive shows a reminder and opens the official download page:
+  https://winfsp.dev/ (source: https://github.com/winfsp/winfsp).
 - WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos
-  (https://github.com/winfsp/winfsp), distributed unmodified under GPLv3 with
-  the FLOSS exception; see winfsp\License.txt.
+  (https://github.com/winfsp/winfsp), licensed under GPLv3 with the FLOSS
+  exception; install and license it separately from the official project.
 - A Telegram api_id/api_hash and the bundled TDLib 1.8.61 runtime are required
   for login.
 
@@ -285,7 +252,6 @@ Tele-Drive is licensed under the GNU General Public License v3.0
         public_key = $publicOut
         checksums = (Join-Path $OutputDir 'SHA256SUMS.txt')
         tdlib_version = $probe.telegram.version
-        winfsp_version = $winFspVersion
     }
     $summary | ConvertTo-Json -Depth 4
 } finally {

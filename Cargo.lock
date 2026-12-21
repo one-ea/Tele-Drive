@@ -4251,7 +4251,7 @@ dependencies = [
 
 [[package]]
 name = "tele-drive-cli"
-version = "0.1.15"
+version = "0.1.16"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -4274,7 +4274,7 @@ dependencies = [
 
 [[package]]
 name = "tele-drive-core"
-version = "0.1.15"
+version = "0.1.16"
 dependencies = [
  "argon2",
  "chacha20poly1305",
@@ -4293,7 +4293,7 @@ dependencies = [
 
 [[package]]
 name = "tele-drive-desktop"
-version = "0.1.15"
+version = "0.1.16"
 dependencies = [
  "serde",
  "serde_json",

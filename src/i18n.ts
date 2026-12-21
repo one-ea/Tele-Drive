@@ -164,9 +164,9 @@ const zh = {
   'notice.mountStarted': '存储盘已挂载到 {drive}',
   'notice.mountStopped': '存储盘已卸载',
   'notice.mountFailed': '挂载失败：{error}',
-  'notice.winfspInstalling': '正在请求管理员权限并安装 WinFsp…',
-  'notice.winfspInstalled': 'WinFsp 挂载组件已安装',
-  'notice.winfspInstallFailed': '安装 WinFsp 失败：{error}',
+
+
+
   'notice.openFailed': '无法打开浏览器：{error}',
   'notice.vcRuntimeMissing': '未检测到 Microsoft Visual C++ 2015–2022 Redistributable (x64)。TDLib 登录需要它，请从 Microsoft 官网安装后再登录。',
   'notice.unmountFailed': '卸载失败：{error}',
@@ -323,10 +323,14 @@ const zh = {
   'risk.mountStart.body': '会把本地仓库挂载为可写 Windows 盘符。挂载期间仓库被独占锁定，其他入口的上传、新建文件夹和缓存清理会暂停，直到卸载。通过盘符写入的文件先保存在本地上传暂存，不会自动发送到 Telegram。',
   'risk.mountStart.action': '挂载存储盘',
   'risk.mountStart.level': '黄色风险：会占用盘符并独占本地仓库；盘符写入会改变本地上传暂存，不直接修改远端内容。',
-  'risk.winfspInstall.title': '安装 WinFsp 挂载组件',
-  'risk.winfspInstall.body': '本机尚未安装 WinFsp。Tele-Drive 随附官方未修改的 WinFsp {version} 安装包（WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos，https://github.com/winfsp/winfsp）。确认后 Windows 会请求管理员授权并静默安装系统驱动，安装完成后才能挂载盘符。',
-  'risk.winfspInstall.action': '安装组件',
-  'risk.winfspInstall.level': '黄色风险：需要管理员权限安装系统驱动，会修改本机系统组件；WinFsp 按 GPLv3 与 FLOSS 例外分发。',
+  'risk.winfspMissing.title': '挂载需要安装 WinFsp',
+  'risk.winfspMissing.body': '挂载盘符需要 WinFsp。本应用不再随包分发或自动安装 WinFsp；请从官方下载页 https://winfsp.dev/ 安装对应版本，安装完成后返回 Tele-Drive，再点击“挂载存储盘”。WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos（https://github.com/winfsp/winfsp）。',
+  'risk.winfspMissing.action': '打开 WinFsp 下载页',
+  'risk.winfspMissing.level': '可选组件：不安装 WinFsp 时仍可使用上传、下载、预览等桌面功能。',
+
+
+
+
   'risk.mountStop.title': '卸载存储盘',
   'risk.mountStop.body': '会停止文件系统并释放本地仓库锁。正在读写该盘符的程序可能收到中断错误；已写入暂存的内容会保留。',
   'risk.mountStop.action': '卸载存储盘',
@@ -720,11 +724,14 @@ const zh = {
   'settings.mount.autoSub': '应用启动后自动尝试挂载到上方盘符',
   'settings.mount.component': '挂载组件（WinFsp）',
   'settings.mount.componentUnknown': '检测中…',
+  'settings.mount.componentMissing': '未安装 · 请从 winfsp.dev 下载安装',
+  'settings.mount.componentDownload': '打开下载页',
+  'settings.mount.componentHint': '挂载盘符需要 WinFsp；本应用不随包分发或自动安装，请从 winfsp.dev 下载并安装官方版本。安装后重新打开此设置查看状态。',
   'settings.mount.componentInstalled': '已安装',
-  'settings.mount.componentMissingBundle': '未安装 · 随应用附带官方 {version} 安装包',
-  'settings.mount.componentMissingNoBundle': '未安装 · 未找到随包安装包',
-  'settings.mount.componentInstall': '安装组件',
-  'settings.mount.componentHint': '首次挂载时若缺少 WinFsp，应用会提示并调用随包官方安装包（需要管理员授权一次）；开发模式请自行安装 WinFsp。',
+
+
+
+
   'settings.trash.title': '回收站',
   'settings.trash.sub': '查看并恢复通过盘符删除的文件与空目录',
   'settings.trash.open': '打开回收站',
@@ -865,12 +872,13 @@ const zh = {
   'range.wholeNo': '否',
 
   'error.login_required': '需要先登录 Telegram',
-  'error.winfsp_missing': '未安装 WinFsp 挂载组件。点击“挂载存储盘”可按提示安装随应用附带的官方安装包。',
-  'error.winfsp_msi_missing': '未找到随应用附带的 WinFsp 安装包；请重新安装完整版本，或从 winfsp.dev 安装 WinFsp。',
-  'error.winfsp_cancelled': '已取消管理员授权，WinFsp 未安装。',
-  'error.winfsp_busy': '另一个安装程序正在运行，请稍后重试。',
-  'error.winfsp_timeout': '等待 WinFsp 安装超时，请重试或手动运行随包安装包。',
-  'error.winfsp_install_failed': 'WinFsp 安装失败（退出码 {code}）。',
+  'error.winfsp_missing': '未安装 WinFsp 挂载组件。请从 https://winfsp.dev/ 下载并安装 WinFsp 后再挂载盘符。',
+
+
+
+
+
+
   'error.vc_runtime_missing': '缺少 Microsoft Visual C++ 2015–2022 Redistributable (x64)。请先安装该运行库后再登录 Telegram。',
   'error.repository_busy': '存储盘正在挂载或本地仓库被占用，请先卸载或关闭后重试',
   'error.cancelled': '操作已取消，可重试继续',
@@ -1093,9 +1101,9 @@ const en: Record<Key, string> = {
   'notice.mountStarted': 'Writable drive mounted at {drive}',
   'notice.mountStopped': 'Writable drive unmounted',
   'notice.mountFailed': 'Mount failed: {error}',
-  'notice.winfspInstalling': 'Requesting administrator permission and installing WinFsp…',
-  'notice.winfspInstalled': 'WinFsp mount component installed',
-  'notice.winfspInstallFailed': 'WinFsp installation failed: {error}',
+
+
+
   'notice.openFailed': 'Unable to open browser: {error}',
   'notice.vcRuntimeMissing': 'Microsoft Visual C++ 2015–2022 Redistributable (x64) was not found. TDLib sign-in needs it; install it from Microsoft before signing in.',
   'notice.unmountFailed': 'Unmount failed: {error}',
@@ -1252,10 +1260,14 @@ const en: Record<Key, string> = {
   'risk.mountStart.body': 'Mounts the local repository as a writable Windows drive. While mounted the repository is exclusively locked, so uploads, new folders and cache clearing from other entry points pause until unmount. Files written through the drive stay in local upload staging and are not sent to Telegram automatically.',
   'risk.mountStart.action': 'Mount drive',
   'risk.mountStart.level': 'Yellow risk: claims a drive letter and locks the repository; drive writes change local upload staging, not remote content directly.',
-  'risk.winfspInstall.title': 'Install WinFsp mount component',
-  'risk.winfspInstall.body': 'WinFsp is not installed yet. Tele-Drive bundles the unmodified official WinFsp {version} installer (WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos, https://github.com/winfsp/winfsp). Windows will request administrator approval and silently install the system driver; drive mounting becomes available after installation finishes.',
-  'risk.winfspInstall.action': 'Install component',
-  'risk.winfspInstall.level': 'Yellow risk: installing a system driver requires administrator approval and changes local system components. WinFsp is distributed under GPLv3 with the FLOSS exception.',
+  'risk.winfspMissing.title': 'WinFsp is required for mounting',
+  'risk.winfspMissing.body': 'Drive-letter mounting requires WinFsp. Tele-Drive no longer bundles or installs WinFsp automatically; install WinFsp from the official download page at https://winfsp.dev/, then return to Tele-Drive and click "Mount drive" again. WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos (https://github.com/winfsp/winfsp).',
+  'risk.winfspMissing.action': 'Open WinFsp download page',
+  'risk.winfspMissing.level': 'Optional component: uploads, downloads, previews and other desktop features remain available without WinFsp.',
+
+
+
+
   'risk.mountStop.title': 'Unmount drive',
   'risk.mountStop.body': 'Stops the file system and releases the repository lock. Programs reading or writing the drive may receive interruption errors; staged content is kept.',
   'risk.mountStop.action': 'Unmount drive',
@@ -1649,11 +1661,14 @@ const en: Record<Key, string> = {
   'settings.mount.autoSub': 'Try to mount the drive letter above after the application starts',
   'settings.mount.component': 'Mount component (WinFsp)',
   'settings.mount.componentUnknown': 'Checking…',
+  'settings.mount.componentMissing': 'Not installed · install from winfsp.dev',
+  'settings.mount.componentDownload': 'Open download page',
+  'settings.mount.componentHint': 'Drive-letter mounting requires WinFsp. Tele-Drive no longer bundles or installs it automatically; install the official version from winfsp.dev, then reopen these settings to check the status.',
   'settings.mount.componentInstalled': 'Installed',
-  'settings.mount.componentMissingBundle': 'Not installed · official {version} installer bundled',
-  'settings.mount.componentMissingNoBundle': 'Not installed · bundled installer not found',
-  'settings.mount.componentInstall': 'Install component',
-  'settings.mount.componentHint': 'If WinFsp is missing on first mount, Tele-Drive prompts and runs the bundled official installer (one administrator approval). For development, install WinFsp separately.',
+
+
+
+
   'settings.trash.title': 'Recycle bin',
   'settings.trash.sub': 'Review and restore files and empty folders deleted through the drive',
   'settings.trash.open': 'Open recycle bin',
@@ -1794,12 +1809,13 @@ const en: Record<Key, string> = {
   'range.wholeNo': 'No',
 
   'error.login_required': 'Sign in to Telegram first',
-  'error.winfsp_missing': 'WinFsp is not installed. Click “Mount drive” to install the bundled official package.',
-  'error.winfsp_msi_missing': 'The bundled WinFsp installer was not found. Reinstall the complete package or install WinFsp from winfsp.dev.',
-  'error.winfsp_cancelled': 'Administrator authorization was cancelled; WinFsp was not installed.',
-  'error.winfsp_busy': 'Another installer is running; try again later.',
-  'error.winfsp_timeout': 'Timed out waiting for WinFsp installation. Try again or run the bundled installer manually.',
-  'error.winfsp_install_failed': 'WinFsp installation failed (exit code {code}).',
+  'error.winfsp_missing': 'WinFsp is not installed. Install WinFsp from https://winfsp.dev/ before mounting a drive letter.',
+
+
+
+
+
+
   'error.vc_runtime_missing': 'Microsoft Visual C++ 2015–2022 Redistributable (x64) is missing. Install it before signing in to Telegram.',
   'error.repository_busy': 'The writable drive is mounted or the repository is busy; unmount or close it and retry',
   'error.cancelled': 'Operation cancelled; retry to continue',

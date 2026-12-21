@@ -71,26 +71,26 @@ freely, subject to the following restrictions:
 3. This notice may not be removed or altered from any source distribution.
 ```
 
-## WinFsp 2.2.26323 (bundled official installer)
+## WinFsp (optional external component, not bundled)
 
-- Component: unmodified official `winfsp-2.2.26323.msi`
-  (SHA-256 `36ce01f9eedbbe6842b7fb4bedc79d7d4f71983e8aceb6877b46a07b331c7e19`),
-  bundled under `winfsp/` in the NSIS installer and portable ZIP together with
-  the upstream `License.txt`
-  (SHA-256 `68ae2fa9d8e6110ebdc9a236beecf118e279f8a26530daf09c9e682c231f7879`).
-- Copyright: WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos.
-- Source: <https://github.com/winfsp/winfsp> (release `v2.2`).
-- License: GNU General Public License v3.0 with the WinFsp FLOSS exception; the
-  full upstream `License.txt` is distributed in the package under
-  `winfsp/License.txt`.
-- Use: drive-letter mounting is optional and requires WinFsp. Tele-Drive shows
-  the copyright notice and a link to the WinFsp repository in Settings → Drive
-  letter, and requests administrator approval before running the bundled MSI on
-  first mount or from the explicit “Install component” action. The installer is
-  never modified; WinFsp is not removed when Tele-Drive is uninstalled.
+- Component: WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos.
+- Source: <https://github.com/winfsp/winfsp>; official downloads:
+  <https://winfsp.dev/>.
+- License: GNU General Public License v3.0 with the WinFsp FLOSS exception
+  (upstream `License.txt` for release `v2.2`:
+  <https://github.com/winfsp/winfsp/blob/v2.2/License.txt>).
+- Use: drive-letter mounting is optional and requires WinFsp. Tele-Drive does
+  not bundle, redistribute or automatically install WinFsp. Settings → Drive
+  letter displays the WinFsp copyright notice and links to the WinFsp
+  repository, and the missing-component flow opens the official download page
+  at <https://winfsp.dev/>. Users install and license WinFsp separately under
+  its own terms; uninstalling Tele-Drive does not remove a system-wide WinFsp
+  installation.
 
 ## System prerequisites not bundled
 
+- **WinFsp** is required only for optional drive-letter mounting and is not
+  bundled (see above).
 - **Microsoft Visual C++ 2015-2022 Redistributable (x64)** is required for
   TDLib and is not bundled. Tele-Drive reminds users to install it separately
   when it is missing (<https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist>;

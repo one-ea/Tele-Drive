@@ -23,7 +23,7 @@ Tele-Drive 独立实现，项目采用 [GPL-3.0-only](../LICENSE)。参考项目
 | [TDLib](https://github.com/tdlib/td) | Telegram 接入候选及原生依赖 |
 | [TDLib API schema](https://github.com/tdlib/td/blob/master/td/generate/scheme/td_api.tl) | 后续核对生成文件、范围下载与认证接口 |
 | [WinFsp API](https://github.com/winfsp/winfsp/wiki/WinFsp-API-winfsp.h) | 核对读取、刷新、清理和关闭操作的语义 |
-| [WinFsp 许可证](https://github.com/winfsp/winfsp/blob/master/License.txt) | 后续确定挂载组件分发方式 |
+| [WinFsp 许可证](https://github.com/winfsp/winfsp/blob/master/License.txt) | 核对可选挂载组件的许可与分发边界 |
 | [SQLite WAL](https://www.sqlite.org/wal.html) | 本地索引并发、检查点、持久性与版本修复要求 |
 | [WinFsp Rust 绑定](https://docs.rs/winfsp/0.13.3+winfsp-2.1/winfsp/) | 只读挂载实现使用的绑定及其接口 |
 | [TDLib 原生发布包](https://github.com/FedericoBruzzone/tdlib-rs/releases/tag/v1.4.0) | 本地加载验证使用的 Windows x64 TDLib 1.8.61 |

@@ -5,7 +5,7 @@
 | 组件 | 当前处理 | 对外分发前的检查 |
 | --- | --- | --- |
 | TDLib 1.8.61、OpenSSL、zlib | [依赖脚本](../scripts/setup-native.ps1) 固定 Windows 归档来源与 SHA-256 | 对照实际二进制确认构建提交、依赖版本、版权及许可全文。归档版本号不足以证明对应源码。 |
-| WinFsp 2.2.26323 | 桌面包包含未修改的官方 MSI 与许可文件。只有安装系统驱动需要管理员授权。 | 核实下述例外条件，或确认其他适用许可依据。 |
+| WinFsp | 不随包分发，也不自动安装；只有挂载盘符需要，缺少时应用和便携包说明提示用户从官方下载页安装，设置中保留版权与仓库链接 | 核实链接/调用方式与 WinFsp 许可条件；对外二进制不应携带或静默安装官方 MSI。 |
 | Microsoft Visual C++ Runtime | 不随包分发；[打包脚本](../scripts/package-release.ps1) 只复制 TDLib/OpenSSL/zlib，应用、安装器和便携包说明会提醒用户单独安装 x64 运行库 | 按 Microsoft 条款由用户自行安装；不要从 System32 复制或再分发。 |
 | WebView2 | 依赖系统运行时；缺少时 NSIS 使用下载引导程序 | 区分系统已有组件、引导程序与实际随包文件，核查各自条款。 |
 | libclang 18.1.1 | 生成绑定的构建依赖 | 不进入桌面发布包。 |
@@ -14,9 +14,11 @@
 
 [WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos](https://github.com/winfsp/winfsp)
 
-核对 [v2.2 许可原文](https://github.com/winfsp/winfsp/blob/v2.2/License.txt) 和[官方发行包](https://github.com/winfsp/winfsp/releases/tag/v2.2)。GPLv3 附加的 FLOSS 例外涵盖指定 DLL 链接及未修改官方安装程序的分发。它同时要求自由或开源许可、用户界面与用户文档中的版权及仓库链接，并限制与专有软件链接或共同分发。
+WinFsp 是可选挂载功能的外部依赖，当前桌面包不再附带官方 MSI，也不再请求管理员授权安装。缺少时设置页、挂载流程和便携包说明会提示用户从官方下载页 <https://winfsp.dev/> 安装，并在应用设置与文档中保留版权和源码仓库链接。
 
-当前桌面包不再分发微软 VC++ 运行库，仅在缺少时提醒用户自行安装；仍包含 WinFsp 官方 MSI，并依赖 WebView2 系统运行时。WinFsp 混合分发条件是否满足仍需结合 WebView2 等依赖取得明确许可依据，不能用文件哈希或更新签名代替许可判断。
+核对 [v2.2 许可原文](https://github.com/winfsp/winfsp/blob/v2.2/License.txt) 和[官方发行包](https://github.com/winfsp/winfsp/releases/tag/v2.2)。GPLv3 附加的 FLOSS 例外涵盖指定 DLL 链接及未修改官方安装程序的分发；本项目仍动态链接 WinFsp 组件，并依赖 WebView2 系统运行时，对外分发前应确认对应许可边界，不能用文件哈希或更新签名代替许可判断。
+
+当前桌面包不再分发微软 VC++ 运行库，也不再分发 WinFsp 安装包；VC++ 运行库、WinFsp 与 WebView2 均由用户在本机安装。仍需完成 Windows 代码签名与最终许可核对后，才能公开发布本地构建的二进制。
 
 ## 发布清单
 

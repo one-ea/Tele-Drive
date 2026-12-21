@@ -325,9 +325,8 @@ fn validate_mountpoint(mountpoint: &str) -> Result<String, String> {
     }
 }
 
-const BUNDLED_WINFSP_VERSION: &str = "2.2.26323";
-const BUNDLED_WINFSP_MSI_NAME: &str = "winfsp-2.2.26323.msi";
 const WINFSP_REPOSITORY_URL: &str = "https://github.com/winfsp/winfsp";
+const WINFSP_DOWNLOAD_URL: &str = "https://winfsp.dev/";
 
 const VC_RUNTIME_DLLS: [&str; 3] = ["msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll"];
 
@@ -368,48 +367,6 @@ fn winfsp_runtime_installed() -> bool {
     winfsp_runtime_library_path().is_some_and(|path| path.is_file())
 }
 
-fn find_bundled_winfsp_msi(
-    executable_dir: Option<&Path>,
-    resource_dir: Option<&Path>,
-) -> Option<PathBuf> {
-    let mut candidates = Vec::new();
-    if let Some(directory) = executable_dir {
-        candidates.push(directory.join("winfsp").join(BUNDLED_WINFSP_MSI_NAME));
-        candidates.push(
-            directory
-                .join("resources")
-                .join("winfsp")
-                .join(BUNDLED_WINFSP_MSI_NAME),
-        );
-    }
-    if let Some(resources) = resource_dir {
-        candidates.push(resources.join("winfsp").join(BUNDLED_WINFSP_MSI_NAME));
-        candidates.push(
-            resources
-                .join("resources")
-                .join("winfsp")
-                .join(BUNDLED_WINFSP_MSI_NAME),
-        );
-    }
-    candidates.into_iter().find(|path| path.is_file())
-}
-
-fn bundled_winfsp_msi(app: &tauri::AppHandle) -> Option<PathBuf> {
-    let executable = std::env::current_exe().ok();
-    let executable_dir = executable.as_deref().and_then(Path::parent);
-    let resources = app.path().resource_dir().ok();
-    find_bundled_winfsp_msi(executable_dir, resources.as_deref())
-}
-
-fn describe_msiexec_exit(code: u32) -> Result<(), String> {
-    match code {
-        0 | 3010 => Ok(()),
-        1223 | 1602 => Err("winfsp_cancelled".into()),
-        1618 => Err("winfsp_busy".into()),
-        other => Err(format!("winfsp_install_failed:{other}")),
-    }
-}
-
 #[cfg(windows)]
 fn widen_wide(value: &std::ffi::OsStr) -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt;
@@ -417,83 +374,10 @@ fn widen_wide(value: &std::ffi::OsStr) -> Vec<u16> {
 }
 
 #[cfg(windows)]
-fn install_bundled_winfsp(msi: &Path) -> Result<(), String> {
-    use windows_sys::Win32::{
-        Foundation::{CloseHandle, GetLastError, ERROR_CANCELLED, WAIT_OBJECT_0, WAIT_TIMEOUT},
-        System::{
-            Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED},
-            Threading::{GetExitCodeProcess, WaitForSingleObject},
-        },
-        UI::{
-            Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW},
-            WindowsAndMessaging::SW_SHOWNORMAL,
-        },
-    };
-    // Run the unmodified official WinFsp MSI elevated. UAC is requested by
-    // ShellExecuteExW("runas"); the package itself is never modified.
-    let mut parameters = std::ffi::OsString::from("/i \"");
-    parameters.push(msi.as_os_str());
-    parameters.push("\" /qn /norestart");
-    let verb = widen_wide(std::ffi::OsStr::new("runas"));
-    let file = widen_wide(std::ffi::OsStr::new("msiexec.exe"));
-    let params = widen_wide(parameters.as_os_str());
-    let com = unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32) };
-    let should_uninitialize = com == 0 || com == 1;
-    let result = (|| {
-        let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
-        info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
-        info.fMask = SEE_MASK_NOCLOSEPROCESS;
-        info.hwnd = std::ptr::null_mut();
-        info.lpVerb = verb.as_ptr();
-        info.lpFile = file.as_ptr();
-        info.lpParameters = params.as_ptr();
-        info.lpDirectory = std::ptr::null();
-        info.nShow = SW_SHOWNORMAL;
-        let launched = unsafe { ShellExecuteExW(&mut info) };
-        if launched == 0 {
-            let error = unsafe { GetLastError() };
-            return Err(if error == ERROR_CANCELLED {
-                "winfsp_cancelled".to_string()
-            } else {
-                format!("winfsp_install_failed:{error}")
-            });
-        }
-        if info.hProcess.is_null() {
-            return Err("winfsp_install_failed:no_process".to_string());
-        }
-        let wait = unsafe { WaitForSingleObject(info.hProcess, 180_000) };
-        if wait == WAIT_TIMEOUT {
-            unsafe { CloseHandle(info.hProcess) };
-            return Err("winfsp_timeout".to_string());
-        }
-        if wait != WAIT_OBJECT_0 {
-            unsafe { CloseHandle(info.hProcess) };
-            return Err("winfsp_install_failed:wait".to_string());
-        }
-        let mut code = 0u32;
-        let read = unsafe { GetExitCodeProcess(info.hProcess, &mut code) };
-        unsafe { CloseHandle(info.hProcess) };
-        if read == 0 {
-            return Err("winfsp_install_failed:exit_code".to_string());
-        }
-        describe_msiexec_exit(code)
-    })();
-    if should_uninitialize {
-        unsafe { CoUninitialize() };
-    }
-    result
-}
-
-#[cfg(not(windows))]
-fn install_bundled_winfsp(_msi: &Path) -> Result<(), String> {
-    Err("winfsp_install_failed:platform".into())
-}
-
-#[cfg(windows)]
-fn open_winfsp_repository_url() -> Result<(), String> {
+fn open_external_url(target: &str) -> Result<(), String> {
     use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
     let verb = widen_wide(std::ffi::OsStr::new("open"));
-    let url = widen_wide(std::ffi::OsStr::new(WINFSP_REPOSITORY_URL));
+    let url = widen_wide(std::ffi::OsStr::new(target));
     let result = unsafe {
         ShellExecuteW(
             std::ptr::null_mut(),
@@ -512,7 +396,7 @@ fn open_winfsp_repository_url() -> Result<(), String> {
 }
 
 #[cfg(not(windows))]
-fn open_winfsp_repository_url() -> Result<(), String> {
+fn open_external_url(_target: &str) -> Result<(), String> {
     Err("open_external_failed".into())
 }
 
@@ -3776,7 +3660,7 @@ fn remote_retry(app: tauri::AppHandle, job_id: String) -> Result<Value, String> 
 }
 
 // ---------------------------------------------------------------------------
-// WinFsp bundled installer and mount commands
+// WinFsp status and mount commands
 // ---------------------------------------------------------------------------
 
 #[tauri::command]
@@ -3789,32 +3673,21 @@ fn vc_runtime_status() -> Value {
 }
 
 #[tauri::command]
-fn winfsp_status(app: tauri::AppHandle) -> Value {
+fn winfsp_status() -> Value {
     json!({
         "installed": winfsp_runtime_installed(),
-        "bundled_installer": bundled_winfsp_msi(&app).is_some(),
-        "bundled_version": BUNDLED_WINFSP_VERSION,
+        "download_url": WINFSP_DOWNLOAD_URL,
     })
 }
 
 #[tauri::command]
-async fn winfsp_install(app: tauri::AppHandle) -> Result<Value, String> {
-    if winfsp_runtime_installed() {
-        return Ok(json!({"status": "already_installed", "version": BUNDLED_WINFSP_VERSION}));
-    }
-    let msi = bundled_winfsp_msi(&app).ok_or_else(|| "winfsp_msi_missing".to_string())?;
-    tauri::async_runtime::spawn_blocking(move || install_bundled_winfsp(&msi))
-        .await
-        .map_err(|error| format!("winfsp_install_failed:{error}"))??;
-    if !winfsp_runtime_installed() {
-        return Err("winfsp_install_failed:verify".into());
-    }
-    Ok(json!({"status": "installed", "version": BUNDLED_WINFSP_VERSION}))
+fn open_winfsp_repository() -> Result<(), String> {
+    open_external_url(WINFSP_REPOSITORY_URL)
 }
 
 #[tauri::command]
-fn open_winfsp_repository() -> Result<(), String> {
-    open_winfsp_repository_url()
+fn open_winfsp_site() -> Result<(), String> {
+    open_external_url(WINFSP_DOWNLOAD_URL)
 }
 
 fn start_mount(
@@ -4190,8 +4063,8 @@ pub fn run() {
             remote_retry,
             vc_runtime_status,
             winfsp_status,
-            winfsp_install,
             open_winfsp_repository,
+            open_winfsp_site,
             mount_start,
             mount_stop,
             mount_status
@@ -4331,45 +4204,6 @@ mod tests {
         std::fs::write(system32.join("vcruntime140_1.dll"), b"runtime")?;
         assert!(missing_vc_runtime_in(&system32, Some(&executable)).is_empty());
         Ok(())
-    }
-
-    #[test]
-    fn bundled_winfsp_installer_prefers_executable_directory_then_resources(
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        let directory = tempfile::tempdir()?;
-        let exe = directory.path().join("exe");
-        let resources = directory.path().join("resources-root");
-        std::fs::create_dir_all(exe.join("winfsp"))?;
-        std::fs::create_dir_all(resources.join("winfsp"))?;
-        assert!(find_bundled_winfsp_msi(Some(&exe), Some(&resources)).is_none());
-
-        let resource_msi = resources.join("winfsp").join(BUNDLED_WINFSP_MSI_NAME);
-        std::fs::write(&resource_msi, b"resource winfsp msi")?;
-        assert_eq!(
-            find_bundled_winfsp_msi(Some(&exe), Some(&resources)).as_deref(),
-            Some(resource_msi.as_path())
-        );
-
-        let exe_msi = exe.join("winfsp").join(BUNDLED_WINFSP_MSI_NAME);
-        std::fs::write(&exe_msi, b"installer winfsp msi")?;
-        assert_eq!(
-            find_bundled_winfsp_msi(Some(&exe), Some(&resources)).as_deref(),
-            Some(exe_msi.as_path())
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn winfsp_installer_exit_codes_map_to_stable_errors() {
-        assert_eq!(describe_msiexec_exit(0), Ok(()));
-        assert_eq!(describe_msiexec_exit(3010), Ok(()));
-        assert_eq!(describe_msiexec_exit(1223), Err("winfsp_cancelled".into()));
-        assert_eq!(describe_msiexec_exit(1602), Err("winfsp_cancelled".into()));
-        assert_eq!(describe_msiexec_exit(1618), Err("winfsp_busy".into()));
-        assert_eq!(
-            describe_msiexec_exit(1603),
-            Err("winfsp_install_failed:1603".into())
-        );
     }
 
     #[test]

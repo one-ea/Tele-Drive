@@ -10,8 +10,6 @@
 /vendor/*.dll
 /vendor/*.pdb
 /src-tauri/resources/tdlib/*.dll
-/src-tauri/resources/winfsp/*.msi
-/src-tauri/resources/winfsp/License.txt
 /release/
 __pycache__/
 *.pyc

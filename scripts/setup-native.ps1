@@ -1,9 +1,9 @@
 [CmdletBinding()]
-param([switch]$Tdlib, [switch]$Libclang, [switch]$WinFsp)
+param([switch]$Tdlib, [switch]$Libclang)
 
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
-if (-not $Tdlib -and -not $Libclang -and -not $WinFsp) { $Tdlib = $true; $Libclang = $true; $WinFsp = $true }
+if (-not $Tdlib -and -not $Libclang) { $Tdlib = $true; $Libclang = $true }
 
 function Install-VerifiedFile {
     param([string]$Url, [string]$Sha256, [string]$File)
@@ -44,18 +44,4 @@ if ($Libclang) {
         -Archive (Join-Path $directory 'libclang-18.1.1.zip') `
         -Destination $directory
     Write-Output (Join-Path $directory 'libclang-18.1.1.data/platlib/clang/native/libclang.dll')
-}
-
-if ($WinFsp) {
-    $directory = Join-Path $projectRoot '.local/winfsp'
-    $msi = Join-Path $directory 'winfsp-2.2.26323.msi'
-    Install-VerifiedFile `
-        -Url 'https://github.com/winfsp/winfsp/releases/download/v2.2/winfsp-2.2.26323.msi' `
-        -Sha256 '36ce01f9eedbbe6842b7fb4bedc79d7d4f71983e8aceb6877b46a07b331c7e19' `
-        -File $msi
-    Install-VerifiedFile `
-        -Url 'https://raw.githubusercontent.com/winfsp/winfsp/v2.2/License.txt' `
-        -Sha256 '68ae2fa9d8e6110ebdc9a236beecf118e279f8a26530daf09c9e682c231f7879' `
-        -File (Join-Path $directory 'License.txt')
-    Write-Output $msi
 }

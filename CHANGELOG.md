@@ -2,6 +2,10 @@
 
 以下为本地版本里程碑，公开下载以实际发布的附件为准。 / These milestones describe local builds. Only published release assets are public downloads.
 
+## 0.1.16 — 2026-12-22
+
+- 安装包与便携版不再附带 WinFsp 安装包，也不在应用内请求管理员安装；设置页与挂载流程改为提示用户从 winfsp.dev 下载安装，并保留版权与仓库链接。 / Installers and portable packages no longer include WinFsp or trigger an in-app administrator install; Settings and the mount flow point users to winfsp.dev and keep the copyright and repository links.
+
 ## 0.1.15 — 2026-12-22
 
 - 安装包与便携版不再捆绑 Microsoft Visual C++ 运行库 DLL；安装器、便携包说明、登录窗口与启动提示会在缺少时提醒用户自行安装 x64 运行库。 / Bundled installers and portable packages no longer ship Microsoft Visual C++ runtime DLLs; installer, portable README, login window and startup notice remind users to install the x64 runtime when missing.
