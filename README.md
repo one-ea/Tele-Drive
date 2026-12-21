@@ -8,7 +8,7 @@
   <a href="LICENSE"><img alt="GPL-3.0-only" src="https://img.shields.io/badge/license-GPL--3.0--only-436953?style=flat-square" /></a>
 </p>
 
-**[简体中文](#简体中文) · [English](#english)**　|　[安装](#安装与升级) · [第一次上传](#第一次上传) · [常见问题](#常见问题) · [更新记录](CHANGELOG.md) · [安全报告](SECURITY.md) · [贡献指南](CONTRIBUTING.md)
+**[简体中文](#简体中文) · [English](#english)**　|　[安装](#安装与升级) · [第一次上传](#第一次上传) · [常见问题](#常见问题) · [更新记录](CHANGELOG.md) · [安全报告](SECURITY.md) · [贡献指南](CONTRIBUTING.md) · [行为准则](CODE_OF_CONDUCT.md)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/brand/dark.png" />
@@ -21,7 +21,9 @@
 
 ## 简体中文
 
-Tele-Drive 把 Telegram 私密超级群中的文件按目录整理起来。你可以在桌面端上传、下载和预览文件，也可以在资源管理器里挂载一个可写盘符，用熟悉的编辑器修改本地文件。
+Tele-Drive 是一个面向 Windows 10/11 x64 的开源桌面工具，把 Telegram 私密超级群中的文件按目录整理起来。你可以在桌面端上传、下载和预览文件，也可以在资源管理器里挂载一个可写盘符，用熟悉的编辑器修改本地文件。
+
+项目由 Rust 核心、Tauri 2 桌面壳和 TypeScript 界面组成，采用 GPL-3.0-only 许可；支持分离记录本地暂存、远端传输与下载校验，可选客户端加密，并可通过 WinFsp 挂载盘符。
 
 这个项目想解决一个很具体的问题：**复制进度走完了，文件到底存在哪儿？** 因此，Tele-Drive 分开记录本地暂存、远端传输和下载校验。网络中断后，你能看到哪一步失败了，也能从保留的记录继续处理。
 
@@ -103,7 +105,9 @@ Get-FileHash .\Tele-Drive_0.1.17_x64-setup.exe -Algorithm SHA256
 
 ## English
 
-Tele-Drive organizes files in a private Telegram supergroup, using forum topics as folders. Browse, preview and transfer files in the Windows app, or mount a writable drive to edit local files in Explorer.
+Tele-Drive is an open-source Windows 10/11 x64 desktop app that organizes files in a private Telegram supergroup, using forum topics as folders. Browse, preview and transfer files in the Windows app, or mount a writable drive to edit local files in Explorer.
+
+It is built with a Rust core, a Tauri 2 desktop shell and a TypeScript interface under GPL-3.0-only. It tracks local staging, remote transfers and download verification separately, supports optional client-side encryption, and can mount a drive letter through WinFsp.
 
 The question behind the project is simple: **when the copy dialog closes, where is the file?** Tele-Drive tracks local writes, remote transfers and download verification separately so you can tell what survived an interruption.
 
@@ -173,6 +177,7 @@ Thanks to **Tele2Drive** and fellow developers for sharing their experience with
 | 设计与实现 / Design | [产品范围](docs/PRODUCT.md) · [架构](docs/ARCHITECTURE.md) · [界面规范](docs/DESIGN.md) · [品牌资源](docs/brand/) |
 | 开发 / Development | [构建与命令](docs/DEVELOPMENT.md) · [路线图](docs/ROADMAP.md) · [多语言](docs/I18N.md) · [原生依赖与分发限制](docs/NATIVE-DISTRIBUTION.md) |
 | 验收 / Verification | [测试范围与复核步骤](docs/VALIDATION.md) · [风险提示](docs/RISK-WARNINGS.md) · [参考资料](docs/REFERENCES.md) |
+| 社区 / Community | [贡献指南](CONTRIBUTING.md) · [行为准则](CODE_OF_CONDUCT.md) · [安全政策](SECURITY.md) · [问题模板](.github/ISSUE_TEMPLATE/) |
 
 **验证范围 / Test scope:** 0.1.17 本地测试：Rust 238 通过、6 忽略，UI 6 通过。干净系统首次安装、长期调度、限流和账号恢复仍需验证。 / Local results: 238 Rust tests passed, 6 ignored; 6 UI tests passed. Clean-machine setup, long-running schedules, rate limits and account recovery still need testing.
 

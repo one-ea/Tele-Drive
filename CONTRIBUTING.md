@@ -1,28 +1,50 @@
 # 参与 Tele-Drive 开发 · Contributing
 
-[简体中文](#contributing-zh) · [English](#english) · [README](README.md)
+[简体中文](#contributing-zh) · [English](#english) · [README](README.md) · [行为准则](CODE_OF_CONDUCT.md)
 
-安全问题请先阅读 [SECURITY.md](SECURITY.md)，避免公开披露敏感细节。 / For security issues, follow the [private reporting instructions](SECURITY.md).
+安全问题请先阅读 [SECURITY.md](SECURITY.md)，避免公开披露敏感细节。 / For security issues, follow the [private reporting instructions](SECURITY.md). All participants are expected to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 <a id="contributing-zh"></a>
 
 ## 简体中文
 
-**报告问题**时，请写明 Windows 与应用版本、安装版或便携版、是否挂载盘符、最短复现步骤、预期与实际结果。传输问题请注明本地或远端任务、失败阶段和错误码。请用示例文件复现，遮住账号、路径、二维码和群组信息。不要提交凭据、验证码、会话数据库、保险库材料、签名私钥或完整日志。
+### 报告问题与提议
 
-**准备环境**：在 Windows x64 上准备 Node.js 与 npm、Rust MSVC 工具链、Visual Studio C++ 构建工具和 WebView2。只改界面时，在仓库根目录运行 `npm ci` 和 `npm run dev` 即可预览；浏览器预览不连接真实 Telegram 账号。桌面开发请先阅读[开发说明](docs/DEVELOPMENT.md)。
+- 使用 [Issue 模板](https://github.com/one-ea/Tele-Drive/issues/new/choose) 报告缺陷或提出功能建议；安全漏洞不要走私开 Issue，请按 [SECURITY.md](SECURITY.md) 私下报告。
+- **报告缺陷**时，请写明 Windows 与应用版本、安装版或便携版、是否挂载盘符、受影响功能、最短复现步骤、预期与实际结果。传输问题请注明本地或远端任务、失败阶段和错误码。
+- 请用虚构文件复现，遮住账号、路径、二维码和群组信息。不要提交凭据、验证码、会话数据库、保险库材料、签名私钥或完整日志。
 
-**提交前**：一次改动聚焦一个问题，说明影响范围，列出已运行与未运行的检查。修复缺陷请附回归测试。界面变更请同步更新 `src/i18n.ts` 中的中英文文案，按[设计规范](docs/DESIGN.md)检查浅色、深色与键盘操作。请勿提交 `.local/`、`release/` 或个人配置。
+### 准备环境
+
+在 Windows x64 上准备 Node.js 与 npm、Rust MSVC 工具链、Visual Studio C++ 构建工具和 WebView2。只改界面时，在仓库根目录运行 `npm ci` 和 `npm run dev` 即可预览；浏览器预览不连接真实 Telegram 账号。桌面开发、原生依赖与本地自签构建请先阅读[开发说明](docs/DEVELOPMENT.md)。
+
+### 提交改动
+
+- 一次改动聚焦一个问题，说明影响范围，列出已运行与未运行的检查；修复缺陷请附回归测试。
+- 界面变更请同步更新 `src/i18n.ts` 中的中英文文案，按[设计规范](docs/DESIGN.md)检查浅色、深色与键盘操作。
+- 只提交对开源和自编译有用的文件：源码、配置、构建/安装/签名脚本、测试、公开文档和必要资源。不要提交 `.local/`、`release/`、`target/`、`node_modules/`、个人配置、验收材料、临时文件、生成二进制、签名私钥或任何凭据。
+- 提交贡献即表示你同意按项目的 [GPL-3.0-only](LICENSE) 许可提供该贡献，并确认没有引入与该项目许可不兼容的代码、二进制或素材。参与前请先查看 [SECURITY.md](SECURITY.md) 与 [行为准则](CODE_OF_CONDUCT.md)。
 
 <a id="english"></a>
 
 ## English
 
-**Reporting a bug:** Include Windows and Tele-Drive versions, package type, mount state, minimal steps, expected and actual results. For transfers, specify local or remote, the failed stage and the error code. Use sample files. Redact identifiers, paths, QR codes and chat details. Keep credentials, verification codes, session databases, vault material, signing keys and raw logs private.
+### Reporting and proposing
 
-**Setup:** Use Windows x64, Node.js with npm, Rust MSVC, Visual Studio C++ Build Tools and WebView2. For a browser preview, run `npm ci` followed by `npm run dev` at the repository root. Preview skips desktop IPC and Telegram sign-in. The [development guide](docs/DEVELOPMENT.md) covers native dependencies.
+- Use the [issue templates](https://github.com/one-ea/Tele-Drive/issues/new/choose) for bugs and feature requests. Report security vulnerabilities privately as described in [SECURITY.md](SECURITY.md); do not open a public issue for them.
+- **Reporting a bug:** Include Windows and Tele-Drive versions, package type, mount state, affected feature, minimal steps, expected and actual results. For transfers, specify local or remote, the failed stage and the error code.
+- Use synthetic files and redact identifiers, paths, QR codes and chat details. Keep credentials, verification codes, session databases, vault material, signing keys and raw logs private.
 
-**Sending changes:** Keep each change focused. Explain the impact and list checks run or skipped. Include a regression test for fixes. For UI changes, update both languages in `src/i18n.ts` and check light and dark themes plus keyboard navigation against the [design guide](docs/DESIGN.md). Exclude `.local/`, `release/` and personal configuration.
+### Setup
+
+Use Windows x64, Node.js with npm, Rust MSVC, Visual Studio C++ Build Tools and WebView2. For a browser preview, run `npm ci` followed by `npm run dev` at the repository root. Preview skips desktop IPC and Telegram sign-in. See the [development guide](docs/DEVELOPMENT.md) for desktop development, native dependencies and local self-signed builds.
+
+### Sending changes
+
+- Keep each change focused. Explain the impact and list checks run or skipped. Include a regression test for fixes.
+- For UI changes, update both languages in `src/i18n.ts` and check light and dark themes plus keyboard navigation against the [design guide](docs/DESIGN.md).
+- Commit only material useful for open source and self-building: source, configuration, build/install/signing scripts, tests, public documentation and necessary assets. Do not commit `.local/`, `release/`, `target/`, `node_modules/`, personal configuration, acceptance materials, temporary files, generated binaries, signing private keys or credentials.
+- By contributing, you agree to license your contribution under the project's [GPL-3.0-only](LICENSE) and confirm it does not introduce code, binaries or assets with incompatible licensing. Review [SECURITY.md](SECURITY.md) and the [Code of Conduct](CODE_OF_CONDUCT.md) before participating.
 
 ## 本地检查 · Local checks
 

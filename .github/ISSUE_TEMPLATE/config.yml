@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 安全漏洞私下报告 / Report a security vulnerability privately
+    url: https://github.com/one-ea/Tele-Drive/security/advisories/new
+    about: 不要在公开 Issue 中披露漏洞细节、利用代码或敏感材料。 / Do not disclose vulnerability details, exploit code or sensitive material in public issues.
+  - name: 使用、构建与常见问题 / Usage, build and FAQ
+    url: https://github.com/one-ea/Tele-Drive/blob/main/README.md
+    about: 提交前先查看安装、构建、更新与常见问题说明。 / Check install, build, update and FAQ documentation before filing an issue.

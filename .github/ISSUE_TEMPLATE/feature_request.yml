@@ -1,0 +1,58 @@
+name: 功能建议 / Feature request
+description: 提议与 Tele-Drive 目标一致的新功能或改进 / Propose a feature or improvement aligned with Tele-Drive
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请先说明要解决的问题，再描述实现建议。涉及安全或隐私的内容不要放在公开 Issue 中，请查看 [SECURITY.md](https://github.com/one-ea/Tele-Drive/blob/main/SECURITY.md)。
+        Start with the problem to solve before describing a solution. Do not post security or privacy-sensitive details publicly; see [SECURITY.md](https://github.com/one-ea/Tele-Drive/blob/main/SECURITY.md).
+  - type: dropdown
+    id: area
+    attributes:
+      label: 相关范围 / Area
+      options:
+        - 桌面界面与体验 / Desktop UI and UX
+        - Telegram 登录与传输 / Sign-in and transfers
+        - 同步、备份与恢复 / Sync, backup and recovery
+        - 保险库与加密 / Vault and encryption
+        - 盘符挂载 / Drive mounting
+        - 安装、更新与发布 / Install, update and release
+        - CLI
+        - 文档、测试或开发体验 / Docs, tests or developer experience
+        - 其他 / Other
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: 要解决的问题 / Problem
+      description: 现在遇到的困难、限制或缺失能力是什么？ / What difficulty, limitation or missing capability do you face?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 建议方案 / Proposed solution
+      description: 描述期望行为、使用流程或可接受的替代方案。 / Describe the expected behavior, flow or acceptable alternatives.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 考虑过的替代方案 / Alternatives considered
+  - type: textarea
+    id: context
+    attributes:
+      label: 补充上下文 / Additional context
+      description: 使用场景、约束、是否需要联网/挂载/加密等；请勿包含敏感信息或真实文件。 / Usage context, constraints, mount/network/encryption needs; omit sensitive data and real files.
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: 提交前确认 / Checklist
+      options:
+        - label: 已搜索过现有 Issue 与路线图，确认不是重复建议 / Searched existing issues and roadmap to avoid duplicates
+          required: true
+        - label: 内容不含凭据、账号信息、私人文件或未公开安全细节 / Contains no credentials, account information, private files or undisclosed security details
+          required: true

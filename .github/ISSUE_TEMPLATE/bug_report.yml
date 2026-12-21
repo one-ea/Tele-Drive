@@ -1,0 +1,103 @@
+name: 缺陷报告 / Bug report
+description: 报告可复现的功能缺陷或异常行为 / Report a reproducible bug or unexpected behavior
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢报告问题。请使用虚构数据和脱敏信息；**不要提交凭据、验证码、二维码、会话、保险库材料、私钥、账号/聊天标识、个人路径或真实文件。** 安全漏洞请改走私密报告入口。
+        Thanks for reporting. Use synthetic data and redacted information; **do not include credentials, verification codes, QR codes, sessions, vault material, private keys, account/chat identifiers, personal paths or real files.** Report security vulnerabilities privately instead.
+  - type: input
+    id: version
+    attributes:
+      label: Tele-Drive 版本或提交 / Version or commit
+      placeholder: "例如 / e.g. 0.1.17 or ec0c7cd"
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows 版本与架构 / Windows version and architecture
+      placeholder: "Windows 11 24H2 x64"
+    validations:
+      required: true
+  - type: dropdown
+    id: package
+    attributes:
+      label: 获取方式 / Package type
+      options:
+        - NSIS 安装版 / NSIS installer
+        - 便携 ZIP / Portable ZIP
+        - CLI
+        - 本地源码构建 / Built from source
+        - 其他或不确定 / Other or unsure
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: 受影响功能 / Affected area
+      options:
+        - 桌面界面 / Desktop UI
+        - Telegram 登录与会话 / Sign-in and session
+        - 上传、下载或预览 / Upload, download or preview
+        - 同步、备份或审计 / Sync, backup or audit
+        - 保险库与加密存储 / Vault and encrypted storage
+        - 盘符挂载（WinFsp）/ Drive mount (WinFsp)
+        - 安装、更新或卸载 / Install, update or uninstall
+        - CLI
+        - 构建或发布脚本 / Build or release scripts
+        - 其他 / Other
+    validations:
+      required: true
+  - type: checkboxes
+    id: state
+    attributes:
+      label: 相关状态 / Relevant state
+      options:
+        - label: 已挂载盘符 / Drive is mounted
+        - label: 已启用保险库或加密存储 / Vault or encrypted storage is enabled
+        - label: 启用了同步删除 / Sync deletion is enabled
+        - label: 使用了代理 / Proxy is configured
+        - label: 以上均不适用或不确定 / None apply or unsure
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤 / Steps to reproduce
+      description: 使用虚构文件写出最短复现路径。 / Use synthetic files and provide the shortest reproduction.
+      placeholder: |
+        1. ...
+        2. ...
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 预期结果 / Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际结果 / Actual behavior
+      description: 可附错误码或脱敏截图。 / You may include error codes or redacted screenshots.
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: 补充信息 / Additional context
+      description: 脱敏日志片段、网络状态或其他已尝试步骤；不要上传原始日志、数据库或恢复包。 / Redacted log snippets, network details or troubleshooting tried; do not upload raw logs, databases or recovery packages.
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: 提交前确认 / Checklist
+      options:
+        - label: 已在最新源码或最新版本上确认问题，并搜索过已有 Issue / Checked the latest source/version and searched existing issues
+          required: true
+        - label: 已移除凭据、会话、二维码、个人路径、真实文件和敏感日志 / Removed credentials, sessions, QR codes, personal paths, real files and sensitive logs
+          required: true
+        - label: 这不是需要私下报告的安全漏洞 / This is not a vulnerability requiring private reporting
+          required: true
