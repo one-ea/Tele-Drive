@@ -1,0 +1,24 @@
+# 更新记录 · Changelog
+
+以下为本地版本里程碑，公开下载以实际发布的附件为准。 / These milestones describe local builds. Only published release assets are public downloads.
+
+## 0.1.14 — 2026-12-21
+
+- 调整硬盘和纸飞机的透视、折线与小尺寸轮廓。 / Refined the drive and paper plane artwork across Windows icon sizes.
+
+## 0.1.13 — 2026-12-21
+
+- 安装器默认原地升级，规范化路径；卸载按清单清理程序文件，保留无关文件。 / Setup defaults to in-place upgrades, normalizes paths and removes listed files on uninstall while preserving unrelated files.
+- 采用经典硬盘图标。 / Introduced the classic drive icon.
+
+## 0.1.11 — 2026-12-21
+
+- Windows 桌面包附带 WinFsp 安装程序，手动挂载时按需授权。 / Desktop packages include optional WinFsp setup with administrator approval on manual mount.
+
+## 0.1.8–0.1.10 — 2026-12-21
+
+- 采用 GPL-3.0-only，完善双语说明、经典浅深主题与设计规范。 / Adopted GPL-3.0-only and added bilingual documentation, classic themes and a design guide.
+
+## 0.1.4–0.1.7 — 2026-12-21
+
+- 修复升级后重启、保险库首配、解锁后的加密上传与冷缓存视频跳转；增加更新续传入口。 / Fixed relaunch after upgrades, vault setup, encrypted uploads after unlocking and cold-cache seeking. Added resumable update downloads in Settings.

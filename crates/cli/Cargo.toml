@@ -1,0 +1,42 @@
+[package]
+name = "tele-drive-cli"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "tele-drive"
+path = "src/main.rs"
+
+[dependencies]
+tele-drive-core = { path = "../core" }
+clap = { version = "4.6.10", features = ["derive", "string"] }
+sys-locale = "0.3.2"
+libloading = "0.9.1"
+serde.workspace = true
+serde_json.workspace = true
+rusqlite.workspace = true
+rpassword = "7.5.5"
+base64 = { version = "0.23.1", default-features = false, features = ["std"] }
+qrcode = { version = "=0.14.1", default-features = false }
+tempfile.workspace = true
+sha2.workspace = true
+chrono.workspace = true
+getrandom.workspace = true
+ed25519-dalek.workspace = true
+reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "native-tls", "charset"] }
+
+[features]
+default = []
+mount = ["dep:winfsp"]
+
+[target.'cfg(windows)'.dependencies]
+winfsp = { version = "0.13.3", optional = true }
+
+[build-dependencies]
+winfsp = { version = "0.13.3", optional = true, default-features = false, features = ["delayload"] }
+
+[lints]
+workspace = true
