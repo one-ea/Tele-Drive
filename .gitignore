@@ -18,10 +18,6 @@ __pycache__/
 /test-results/
 /playwright-report/
 /src-tauri/gen/schemas/
-/docs/internal/
-/docs/EXTERNAL-ACCEPTANCE-*.md
-/docs/OPENCODE-*.md
-/docs/M[0-9]-ACCEPTANCE.md
 *.dpapi
 *.pfx
 *.p12
