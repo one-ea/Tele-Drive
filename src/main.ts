@@ -899,7 +899,7 @@ function renderRemoteJob(job: RemoteJob) {
   const attempt = job.attempts > 0 ? ` · ${t('transfers.attempts', { count: job.attempts })}` : ''
   return `<div class="remote-job ${job.state}" data-job-id="${escapeHtml(job.id)}">
     <div class="job-head"><span class="job-kind">${escapeHtml(kind)}</span><strong>${escapeHtml(job.title)}</strong><span class="job-state">${escapeHtml(jobStateLabel(job))}</span></div>
-    <div class="progress-track ${running && total === 0 ? 'indeterminate' : ''}"><span style="width:${percent}%"></span></div>
+    <div class="progress-track ${running && total === 0 ? 'indeterminate' : ''}"><span${running && total === 0 ? '' : ` style="width:${percent}%"`}></span></div>
     <div class="job-meta"><span>${escapeHtml(phase)}${escapeHtml(attempt)}</span><span>${escapeHtml(progressText)}</span><span>${escapeHtml(speedText)}</span><span>${escapeHtml(etaText)}</span>${action}</div>
     ${reason ? `<p class="job-error">${escapeHtml(t('transfers.error', { reason }))}</p>` : ''}
   </div>`

@@ -115,6 +115,11 @@
   --titlebar-height: 28px;
   --settings-nav-item-height: 32px;
   --focus-width: 2px;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --dur-fast: 120ms;
+  --dur-normal: 180ms;
+  --dur-slow: 240ms;
 }
 
 :root[data-theme="dark"] {
@@ -287,7 +292,7 @@ a {
   background: var(--accent);
   border-radius: var(--radius-sm);
   transform: translateY(-200%);
-  transition: transform 140ms ease;
+  transition: transform 180ms var(--ease-out);
 }
 
 .skip-link:focus {
@@ -356,7 +361,7 @@ a {
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   font-size: var(--text-md);
-  transition: background 120ms, border-color 120ms;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, transform 110ms var(--ease-out);
 }
 
 .space-switcher:hover,
@@ -364,6 +369,11 @@ a {
   color: var(--ink);
   background: var(--surface-hover);
   border-color: var(--accent-border);
+}
+
+.space-switcher:active,
+.toolbar-button:active {
+  transform: translateY(1px);
 }
 
 .space-switcher .icon,
@@ -384,7 +394,7 @@ a {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-xs);
-  transition: border-color 120ms, box-shadow 120ms;
+  transition: border-color 140ms ease, box-shadow 160ms var(--ease-out);
 }
 
 .search-box:hover {
@@ -474,6 +484,8 @@ a {
   flex: 0 0 auto;
   background: var(--green);
   border-radius: 50%;
+  transition: background-color 160ms ease, transform 160ms var(--ease-out);
+  transform-origin: center;
 }
 
 .connection.warn {
@@ -496,12 +508,17 @@ a {
   border-radius: 50%;
   font-size: var(--text-sm);
   font-weight: 650;
-  transition: background 120ms, border-color 120ms;
+  transition: background-color 120ms ease, border-color 120ms ease, transform 140ms var(--ease-out);
 }
 
 .avatar:hover {
   background: var(--surface-hover);
   border-color: var(--accent);
+  transform: translateY(-1px);
+}
+
+.avatar:active {
+  transform: translateY(1px) scale(0.96);
 }
 
 .workspace {
@@ -546,7 +563,7 @@ a {
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   font-size: var(--text-md);
-  transition: background 120ms, border-color 120ms;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, box-shadow 160ms var(--ease-out), transform 110ms var(--ease-out);
 }
 
 .nav-item:hover {
@@ -567,6 +584,15 @@ a {
   inline-size: 16px;
   block-size: 16px;
   color: var(--muted);
+  transition: color 140ms ease, transform 160ms var(--ease-out);
+}
+
+.nav-item:hover .icon {
+  transform: translateX(1px);
+}
+
+.nav-item:active {
+  transform: translateY(1px);
 }
 
 .nav-item.active .icon {
@@ -622,7 +648,7 @@ a {
   inline-size: 0;
   block-size: 100%;
   background: var(--accent);
-  transition: width 180ms ease;
+  transition: width 260ms var(--ease-out);
 }
 
 .storage-summary p {
@@ -814,7 +840,7 @@ a {
   font-size: var(--text-md);
   font-weight: 400;
   white-space: nowrap;
-  transition: background 120ms, border-color 120ms, box-shadow 120ms;
+  transition: background-color 120ms ease, border-color 120ms ease, box-shadow 120ms ease, transform 100ms var(--ease-out);
 }
 
 .button:hover:not(:disabled) {
@@ -825,6 +851,8 @@ a {
 .button:active:not(:disabled) {
   background: var(--surface-active);
   border-color: var(--accent);
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / 16%);
+  transform: translateY(1px);
 }
 
 .button[hidden] {
@@ -912,6 +940,12 @@ input[type="radio"] {
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-xs);
   cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, transform 100ms var(--ease-out);
+}
+
+input[type="checkbox"]:active,
+input[type="radio"]:active {
+  transform: scale(0.9);
 }
 
 input[type="checkbox"]:checked {
@@ -958,7 +992,7 @@ input[type="radio"]:focus-visible {
   background: transparent;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
-  transition: background 120ms, border-color 120ms;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, transform 100ms var(--ease-out);
 }
 
 .toolbar-icon:hover,
@@ -972,6 +1006,11 @@ input[type="radio"]:focus-visible {
   color: var(--accent-ink);
   background: var(--surface-active);
   border-color: var(--accent-border);
+}
+
+.toolbar-icon:active,
+.icon-button:active {
+  transform: scale(0.92);
 }
 
 .toolbar-icon .icon,
@@ -1035,6 +1074,7 @@ td {
   text-align: start;
   white-space: nowrap;
   vertical-align: middle;
+  transition: background-color 120ms ease;
 }
 
 thead th {
@@ -1101,6 +1141,12 @@ td:last-child {
   background: var(--surface-soft);
   border: 1px solid var(--border-soft);
   border-radius: var(--radius-sm);
+  transition: transform 160ms var(--ease-out), background-color 120ms ease, border-color 120ms ease;
+}
+
+tbody tr:hover .file-icon,
+tbody tr.is-selected .file-icon {
+  transform: translateY(-1px) scale(1.05);
 }
 
 .file-icon .icon {
@@ -1219,6 +1265,7 @@ td[data-label] {
   min-inline-size: 26px;
   min-block-size: 26px;
   opacity: 0.65;
+  transition: opacity 140ms ease, transform 100ms var(--ease-out), background-color 120ms ease, border-color 120ms ease;
 }
 
 tbody tr:hover .row-action .icon-button,
@@ -1284,10 +1331,18 @@ tbody tr:hover .row-action .icon-button,
   padding: 14px 12px;
   background: var(--window-bg);
   border-inline-start: 1px solid var(--border-soft);
+  opacity: 1;
+  transform: translateX(0);
+  transition-property: opacity, transform, display;
+  transition-duration: 190ms;
+  transition-timing-function: var(--ease-out);
+  transition-behavior: allow-discrete;
 }
 
 .transfer-drawer.is-hidden {
   display: none;
+  opacity: 0;
+  transform: translateX(14px);
 }
 
 .drawer-heading {
@@ -1390,15 +1445,26 @@ tbody tr:hover .row-action .icon-button,
 }
 
 .progress-track span {
+  position: relative;
   display: block;
   inline-size: 64%;
   block-size: 100%;
-  background: var(--accent);
-  transition: width 180ms ease;
+  overflow: hidden;
+  background: linear-gradient(180deg, var(--accent), var(--accent-hover));
+  transition: width 260ms var(--ease-out);
+}
+
+.progress-track span::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(110deg, transparent 25%, rgb(255 255 255 / 32%) 50%, transparent 75%);
+  transform: translateX(-100%);
 }
 
 .progress-track.indeterminate span {
   inline-size: 35%;
+  transition: none;
 }
 
 .transfer-meta {
@@ -1467,6 +1533,11 @@ tbody tr:hover .row-action .icon-button,
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   font-size: var(--text-xs);
+  transition: background-color 120ms ease, border-color 120ms ease, transform 100ms var(--ease-out);
+}
+
+.task-action:active {
+  transform: translateY(1px);
 }
 
 .task-action:hover {
@@ -1569,13 +1640,13 @@ tbody tr:hover .row-action .icon-button,
   line-height: 1.4;
   opacity: 0;
   pointer-events: none;
-  transform: translate(-50%, 8px);
-  transition: opacity 140ms ease, transform 140ms ease;
+  transform: translate(-50%, 10px) scale(0.985);
+  transition: opacity 180ms ease, transform 220ms var(--ease-out);
 }
 
 .notice.is-visible {
   opacity: 1;
-  transform: translate(-50%, 0);
+  transform: translate(-50%, 0) scale(1);
 }
 
 /* --------------------------------------------------------------------------
@@ -1584,10 +1655,35 @@ tbody tr:hover .row-action .icon-button,
 
 dialog {
   color: var(--ink);
+  opacity: 0;
+  transition-property: opacity, transform, display, overlay;
+  transition-duration: 180ms;
+  transition-timing-function: var(--ease-out);
+  transition-behavior: allow-discrete;
+}
+
+dialog[open] {
+  opacity: 1;
+
+  @starting-style {
+    opacity: 0;
+  }
 }
 
 dialog::backdrop {
-  background: var(--backdrop);
+  background-color: transparent;
+  transition-property: background-color, display, overlay;
+  transition-duration: 180ms;
+  transition-timing-function: var(--ease-out);
+  transition-behavior: allow-discrete;
+}
+
+dialog[open]::backdrop {
+  background-color: var(--backdrop);
+
+  @starting-style {
+    background-color: transparent;
+  }
 }
 
 .settings-dialog,
@@ -1738,7 +1834,7 @@ dialog::backdrop {
   font-size: var(--text-md);
   font-weight: 500;
   text-align: start;
-  transition: background 120ms;
+  transition: background-color 120ms ease, transform 100ms var(--ease-out);
 }
 
 .setting-button::after {
@@ -1749,6 +1845,7 @@ dialog::backdrop {
   color: var(--subtle);
   font-size: var(--text-lg);
   transform: translateY(-52%);
+  transition: transform 150ms var(--ease-out), color 120ms ease;
 }
 
 .setting-button > span {
@@ -1767,6 +1864,15 @@ dialog::backdrop {
 .setting-button:hover > span,
 .setting-button:hover::after {
   color: var(--accent-ink);
+}
+
+.setting-button:hover::after,
+.setting-button:focus-visible::after {
+  transform: translate(3px, -52%);
+}
+
+.setting-button:active:not(:disabled) {
+  transform: translateY(1px);
 }
 
 .setting-button.warning {
@@ -1812,6 +1918,10 @@ dialog::backdrop {
   color: var(--ink);
   background: var(--surface-hover);
   border-color: var(--btn-hover-border);
+}
+
+.setting-button.inline:active:not(:disabled) {
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / 16%);
 }
 
 .setting-button.inline > span {
@@ -1893,6 +2003,7 @@ dialog::backdrop {
   font-size: var(--text-sm);
   line-height: 1.5;
   white-space: pre-line;
+  transition: color 140ms ease;
 }
 
 .settings-attribution {
@@ -2026,7 +2137,7 @@ dialog::backdrop {
   border-radius: var(--radius-sm);
   font-size: var(--text-md);
   text-align: start;
-  transition: background 120ms, border-color 120ms;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, box-shadow 160ms var(--ease-out), transform 110ms var(--ease-out);
 }
 
 .settings-nav-item:hover {
@@ -2041,6 +2152,10 @@ dialog::backdrop {
   border-color: var(--accent-border);
   box-shadow: inset 3px 0 var(--accent);
   font-weight: 600;
+}
+
+.settings-nav-item:active {
+  transform: translateY(1px);
 }
 
 .settings-content {
@@ -2104,6 +2219,11 @@ dialog::backdrop {
   color: var(--ink-soft);
   font-size: var(--text-md);
   line-height: 1.5;
+}
+
+.risk-dialog .risk-badge,
+.risk-dialog .risk-level {
+  transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease;
 }
 
 .risk-dialog .risk-level {
@@ -2293,7 +2413,7 @@ dialog::backdrop {
   font-family: var(--font-ui);
   font-size: var(--text-md);
   text-align: start;
-  transition: background 120ms, border-color 120ms;
+  transition: background-color 120ms ease, border-color 120ms ease, transform 100ms var(--ease-out);
 }
 
 .space-option:hover {
@@ -2305,6 +2425,10 @@ dialog::backdrop {
   background: var(--selected);
   border-color: var(--accent-border);
   box-shadow: inset 3px 0 var(--accent);
+}
+
+.space-option:active {
+  transform: translateY(1px);
 }
 
 .space-option strong {
@@ -2411,13 +2535,173 @@ dialog::backdrop {
   outline-offset: 1px;
 }
 
+/* --------------------------------------------------------------------------
+   Motion
+   -------------------------------------------------------------------------- */
+
+@keyframes app-window-in {
+  from { opacity: 0; transform: translateY(4px) scale(0.997); }
+}
+
+@keyframes banner-in {
+  from { opacity: 0; transform: translateY(-5px); }
+}
+
+@keyframes empty-state-in {
+  from { opacity: 0; transform: translateY(4px) scale(0.96); }
+}
+
+@keyframes status-pulse {
+  0%, 100% { opacity: 0.6; transform: scale(1); }
+  50% { opacity: 1; transform: scale(1.22); }
+}
+
+@keyframes progress-sheen {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(100%); }
+}
+
+@keyframes indeterminate-slide {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(285%); }
+}
+
+@keyframes media-in {
+  from { opacity: 0; transform: translateY(4px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes row-in {
+  from { opacity: 0; transform: translateY(2px); }
+}
+
+@keyframes job-card-in {
+  from { opacity: 0; transform: translateY(3px); }
+}
+
+@keyframes chip-in {
+  from { opacity: 0; transform: translateY(-3px); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .app-shell { animation: app-window-in 240ms var(--ease-out) both; }
+
+  .account-banner:not([hidden]) { animation: banner-in 220ms var(--ease-out); }
+
+  .mount-chip:not([hidden]),
+  .login-trigger:not([hidden]) { animation: chip-in 180ms var(--ease-out); }
+
+  .empty-row .empty-state-icon { animation: empty-state-in 260ms var(--ease-out) both; }
+
+  .connection.warn .connection-dot,
+  .status.pending .status-dot,
+  .status.missing .status-dot {
+    animation: status-pulse 1.8s ease-in-out infinite;
+  }
+
+  .remote-job.running .progress-track span::after,
+  .active-transfer .progress-track span::after {
+    animation: progress-sheen 1.3s linear infinite;
+  }
+
+  .progress-track.indeterminate span {
+    animation: indeterminate-slide 1.35s var(--ease-in-out) infinite;
+  }
+
+  .transfer-drawer:not(.is-hidden) {
+    @starting-style {
+      opacity: 0;
+      transform: translateX(14px);
+    }
+  }
+
+  dialog {
+    transform: translateY(4px) scale(0.985);
+  }
+
+  dialog[open] {
+    transform: translateY(0) scale(1);
+
+    @starting-style {
+      transform: translateY(6px) scale(0.975);
+    }
+  }
+
+  .preview-body img,
+  .preview-body video {
+    animation: media-in 220ms var(--ease-out) both;
+  }
+
+  .dependency-banner li,
+  .dependency-check-list li {
+    animation: job-card-in 180ms var(--ease-out) both;
+  }
+
+  tbody tr:not(.empty-row) {
+    animation: row-in 170ms var(--ease-out) both;
+  }
+
+  tbody tr:not(.empty-row):nth-child(2) { animation-delay: 24ms; }
+  tbody tr:not(.empty-row):nth-child(3) { animation-delay: 36ms; }
+  tbody tr:not(.empty-row):nth-child(4) { animation-delay: 48ms; }
+  tbody tr:not(.empty-row):nth-child(5) { animation-delay: 60ms; }
+  tbody tr:not(.empty-row):nth-child(6) { animation-delay: 72ms; }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    scroll-behavior: auto !important;
-    transition-duration: 0.01ms !important;
-    animation-duration: 0.01ms !important;
+  html { scroll-behavior: auto; }
+
+  .app-shell,
+  .account-banner:not([hidden]),
+  .mount-chip:not([hidden]),
+  .login-trigger:not([hidden]),
+  .empty-row .empty-state-icon,
+  .connection.warn .connection-dot,
+  .status.pending .status-dot,
+  .status.missing .status-dot,
+  .remote-job.running .progress-track span::after,
+  .active-transfer .progress-track span::after,
+  .progress-track.indeterminate span,
+  .preview-body img,
+  .preview-body video,
+  .dependency-banner li,
+  .dependency-check-list li,
+  tbody tr:not(.empty-row) {
+    animation: none !important;
+  }
+
+  dialog {
+    transform: none !important;
+  }
+
+  .transfer-drawer {
+    transform: none !important;
+  }
+
+  .notice {
+    transform: translate(-50%, 0) !important;
+  }
+
+  .button:active:not(:disabled),
+  .icon-button:active,
+  .toolbar-icon:active,
+  .setting-button:active:not(:disabled),
+  .setting-button.inline:active:not(:disabled),
+  .task-action:active,
+  .space-switcher:active,
+  .toolbar-button:active,
+  .space-option:active,
+  .avatar:active,
+  .nav-item:active,
+  .settings-nav-item:active,
+  input[type="checkbox"]:active,
+  input[type="radio"]:active {
+    transform: none !important;
+  }
+
+  .setting-button:hover::after,
+  .setting-button:focus-visible::after {
+    transform: translateY(-52%) !important;
   }
 }
 
