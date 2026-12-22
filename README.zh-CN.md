@@ -16,9 +16,7 @@
   <a href="README.md">English</a> · <strong>简体中文</strong> ·
   <a href="https://github.com/one-ea/Tele-Drive/wiki/%E9%A6%96%E9%A1%B5">项目 Wiki</a> ·
   <a href="https://github.com/one-ea/Tele-Drive/releases">源码发布</a> ·
-  <a href="SECURITY.md">安全政策</a> ·
-  <a href="CONTRIBUTING.md">贡献指南</a> ·
-  <a href="CODE_OF_CONDUCT.md">行为准则</a>
+  <a href="CONTRIBUTING.md">贡献指南</a>
 </p>
 
 <p align="center">
@@ -81,7 +79,7 @@
 ## 参与项目
 
 - 通过 [Issue 模板](https://github.com/one-ea/Tele-Drive/issues/new/choose) 报告缺陷或提出建议。
-- 提交改动前请阅读[贡献指南](CONTRIBUTING.md)和[行为准则](CODE_OF_CONDUCT.md)。
-- 安全问题请使用 [GitHub 私密安全报告](https://github.com/one-ea/Tele-Drive/security/advisories/new)，并先读[安全政策](SECURITY.md)。
+- 提交改动前请阅读[贡献指南](CONTRIBUTING.md)。
+- 安全问题请使用 [GitHub 私密安全报告](https://github.com/one-ea/Tele-Drive/security/advisories/new)。
 
 Tele-Drive 与 Telegram 及同名相近的 Tele2Drive 项目相互独立。第三方组件沿用各自许可，详见[第三方声明](docs/THIRD-PARTY-NOTICES.md)。

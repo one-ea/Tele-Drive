@@ -16,9 +16,7 @@
   <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a> ·
   <a href="https://github.com/one-ea/Tele-Drive/wiki">Wiki</a> ·
   <a href="https://github.com/one-ea/Tele-Drive/releases">Releases</a> ·
-  <a href="SECURITY.md">Security</a> ·
-  <a href="CONTRIBUTING.md">Contributing</a> ·
-  <a href="CODE_OF_CONDUCT.md">Code of conduct</a>
+  <a href="CONTRIBUTING.md">Contributing</a>
 </p>
 
 <p align="center">
@@ -81,7 +79,7 @@ There is no public binary download yet. For a local desktop build, follow [Build
 ## Community
 
 - Report a bug or suggest a feature through the [issue forms](https://github.com/one-ea/Tele-Drive/issues/new/choose).
-- Read [Contributing](CONTRIBUTING.md) and the [Code of conduct](CODE_OF_CONDUCT.md) before sending changes.
-- Report security issues privately using [GitHub Security Advisories](https://github.com/one-ea/Tele-Drive/security/advisories/new); see [SECURITY.md](SECURITY.md).
+- Read [Contributing](CONTRIBUTING.md) before sending changes.
+- Report security issues privately using [GitHub Security Advisories](https://github.com/one-ea/Tele-Drive/security/advisories/new).
 
 Tele-Drive is independent of Telegram and the similarly named Tele2Drive project. Third-party components remain under their own licenses; see [third-party notices](docs/THIRD-PARTY-NOTICES.md).
