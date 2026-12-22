@@ -19,6 +19,7 @@ async function mockTauri(page: Page, options: { remote?: boolean; winfspInstalle
       updateFetchReport: null,
       winfspInstalled: runtime.winfspInstalled,
       vcRuntimeInstalled: runtime.vcRuntimeInstalled,
+      dependencyFailure: false,
     }
     window.__testState = state
     window.isTauri = true
@@ -135,6 +136,15 @@ async function mockTauri(page: Page, options: { remote?: boolean; winfspInstalle
               size: 3072,
             }
           }
+          case 'dependency_status':
+            if (state.dependencyFailure) throw new Error('unavailable')
+            return {
+              vc_runtime: { installed: state.vcRuntimeInstalled },
+              webview2: { installed: true },
+              winfsp: { installed: state.winfspInstalled },
+            }
+          case 'open_dependency_download':
+            return null
           case 'vc_runtime_status':
             return {
               installed: state.vcRuntimeInstalled,
@@ -232,7 +242,7 @@ test('missing WinFsp points to the official download page without auto-install',
 test('missing VC++ runtime shows reminder before Telegram sign-in', async ({ page }) => {
   await mockTauri(page, { vcRuntimeInstalled: false })
   await page.goto('/')
-  await expect(page.locator('#notice')).toContainText('Visual C++')
+  await expect(page.locator('[data-dependency-banner]')).toContainText('Visual C++')
   await page.locator('a[href="#settings"]').click()
   await page.locator('[data-settings-action="login"]').click()
   const login = page.locator('#login-dialog')
@@ -322,4 +332,61 @@ test('video preview retries once after a transient media error before showing fa
   await expect(page.locator('#preview-dialog video')).toBeVisible()
   await page.locator('#preview-dialog video').dispatchEvent('error')
   await expect(page.locator('#preview-dialog [data-preview-body]')).toContainText('无法加载预览')
+})
+
+test('dependency notice and settings link to official pages and refresh after installation', async ({ page }) => {
+  await mockTauri(page, { winfspInstalled: false, vcRuntimeInstalled: false })
+  await page.goto('/')
+  const banner = page.locator('[data-dependency-banner]')
+  await expect(banner).toContainText('Telegram')
+  await expect(banner).toContainText('可写盘符')
+  await expect(banner).not.toContainText('WebView2')
+  await banner.locator('[data-dependency-download="vc_runtime"]').click()
+  await page.locator('a[href="#settings"]').click()
+  await page.locator('[data-settings-jump="settings-dependencies"]').click()
+  const panel = page.locator('#settings-dependencies')
+  await expect(panel).toContainText('WebView2')
+  await panel.locator('[data-dependency-download="winfsp"]').click()
+  const downloads = await page.evaluate(() => window.__testState.calls.filter((c: { cmd: string }) => c.cmd === 'open_dependency_download').map((c: { args: { component: string } }) => c.args.component))
+  expect(downloads).toEqual(['vc_runtime', 'winfsp'])
+  await page.evaluate(() => {
+    window.__testState.winfspInstalled = true
+    window.__testState.vcRuntimeInstalled = true
+  })
+  await panel.locator('[data-settings-action="dependency-check"]').click()
+  await expect(panel).toContainText('均已检测到')
+  await expect(panel).not.toContainText('未安装')
+  await page.keyboard.press('Escape')
+  await expect(banner).toBeHidden()
+})
+
+test('dismissing the optional dependency notice keeps the settings check available', async ({ page }) => {
+  await mockTauri(page, { winfspInstalled: false })
+  await page.goto('/')
+  await page.locator('[data-dependency-dismiss]').click()
+  await expect(page.locator('[data-dependency-banner]')).toBeHidden()
+  await page.locator('a[href="#settings"]').click()
+  await page.locator('[data-settings-action="dependency-check"]').click()
+  await expect(page.locator('[data-dependency-check-result]')).toContainText('WinFsp')
+  await page.keyboard.press('Escape')
+  await expect(page.locator('[data-dependency-banner]')).toBeHidden()
+})
+
+test('failed dependency checks show unknown status and allow a retry', async ({ page }) => {
+  await mockTauri(page)
+  await page.goto('/')
+  await page.locator('a[href="#settings"]').click()
+  await page.locator('[data-settings-jump="settings-dependencies"]').click()
+  const result = page.locator('[data-dependency-check-result]')
+  const check = page.locator('[data-settings-action="dependency-check"]')
+  await expect(result).toContainText('均已检测到')
+  await page.evaluate(() => { window.__testState.dependencyFailure = true })
+  await check.click()
+  await expect(result).toContainText('检查依赖失败')
+  await expect(page.locator('[data-settings-dependencies]')).toContainText('未能检测')
+  await page.evaluate(() => { window.__testState.dependencyFailure = false })
+  await check.click()
+  await expect(result).toContainText('均已检测到')
+  await page.keyboard.press('Escape')
+  await expect(page.locator('[data-dependency-banner]')).toBeHidden()
 })

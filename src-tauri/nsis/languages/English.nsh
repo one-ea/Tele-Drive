@@ -25,4 +25,3 @@ LangString webview2Downloading ${LANG_ENGLISH} "Downloading WebView2 bootstrappe
 LangString webview2InstallError ${LANG_ENGLISH} "Error: Installing WebView2 failed with exit code $1"
 LangString webview2InstallSuccess ${LANG_ENGLISH} "WebView2 installed successfully"
 LangString deleteAppData ${LANG_ENGLISH} "Delete the application data"
-LangString vcRuntimeRequirement ${LANG_ENGLISH} "Telegram sign-in requires Microsoft Visual C++ 2015-2022 Redistributable (x64). This installer no longer bundles it; if sign-in reports a missing DLL, install the runtime from Microsoft first."

@@ -271,6 +271,17 @@ type VcRuntimeStatus = {
   missing?: string[]
 }
 
+type DependencyState = {
+  installed?: boolean
+  download_url?: string
+}
+
+type DependencyStatus = {
+  vc_runtime?: DependencyState
+  webview2?: DependencyState
+  winfsp?: DependencyState
+}
+
 type LoginState = {
   active: boolean
   mode: 'qr' | 'phone'
@@ -304,7 +315,9 @@ let snapshotWatches: SyncSnapshotWatch[] = []
 let auditSchedules: BackupAuditSchedule[] = []
 let winfspStatus: WinfspStatus = {}
 let vcRuntimeStatus: VcRuntimeStatus = {}
-let vcRuntimeNoticeShown = false
+let dependencyStatus: DependencyStatus = {}
+let dependencyNoticeDismissed = false
+let dependencyNoticeSignature = ''
 
 let localTasks: LocalTask[] = []
 let jobs: RemoteJob[] = []
@@ -1598,10 +1611,86 @@ async function refreshVcRuntimeStatus() {
     hint.hidden = !missing
     hint.textContent = missing ? t('login.vcRuntimeMissing') : ''
   }
-  if (missing && !vcRuntimeNoticeShown) {
-    vcRuntimeNoticeShown = true
-    showNotice(t('notice.vcRuntimeMissing'))
+}
+
+const components = [
+  { id: 'vc_runtime', key: 'vcRuntime' },
+  { id: 'webview2', key: 'webview2' },
+  { id: 'winfsp', key: 'winfsp' },
+] as const
+
+function renderDependencies() {
+  const missing: string[] = []
+  const rows: string[] = []
+  const alerts: string[] = []
+  for (const { id, key } of components) {
+    const installed = dependencyStatus[id]?.installed
+    const name = t(`dependencies.${key}.name` as const)
+    const benefit = t(`dependencies.${key}.benefit` as const)
+    const state = installed === true ? t('dependencies.status.installed')
+      : installed === false ? t('dependencies.status.missing') : t('dependencies.status.unknown')
+    const download = `<button type="button" class="setting-button inline dependency-download" data-dependency-download="${id}" aria-label="${escapeHtml(t('dependencies.download') + ' · ' + name)}">${escapeHtml(t('dependencies.download'))}</button>`
+    const copy = `<strong>${escapeHtml(name)}</strong><span>${escapeHtml(benefit)}</span>`
+    rows.push(`<li><span>${copy}</span><b>${escapeHtml(state)}</b>${download}</li>`)
+    if (installed === false) {
+      missing.push(name)
+      alerts.push(`<li><span>${copy}</span>${download}</li>`)
+    }
   }
+  const list = document.querySelector<HTMLElement>('[data-settings-dependencies]')!
+  list.innerHTML = rows.join('')
+  const banner = document.querySelector<HTMLElement>('[data-dependency-banner]')!
+  const signature = components.filter(({ id }) => dependencyStatus[id]?.installed === false).map(({ id }) => id).join(':')
+  if (signature !== dependencyNoticeSignature) dependencyNoticeDismissed = false
+  dependencyNoticeSignature = signature
+  banner.hidden = !signature || dependencyNoticeDismissed
+  setText('[data-dependency-banner-title]', t('dependencies.banner.title'))
+  banner.querySelector('ul')!.innerHTML = alerts.join('')
+  return missing
+}
+
+let dependencyCheckPending = false
+async function refreshDependencies() {
+  if (dependencyCheckPending) return
+  const button = document.querySelector<HTMLButtonElement>('[data-settings-action="dependency-check"]')!
+  const result = '[data-dependency-check-result]'
+  if (!invoke) {
+    button.disabled = true
+    setText(result, t('notice.browserPreview'))
+    return
+  }
+  dependencyCheckPending = true
+  button.disabled = true
+  setText(result, t('dependencies.checking'))
+  try {
+    const status = await invoke<DependencyStatus>('dependency_status')
+    if (components.some(({ id }) => typeof status?.[id]?.installed !== 'boolean')) {
+      throw new Error(t('dependencies.status.unknown'))
+    }
+    dependencyStatus = status
+    winfspStatus = status.winfsp ?? {}
+    applyWinfspStatus()
+    const missing = renderDependencies()
+    setText(result, missing.length ? t('dependencies.missingResult', { names: missing.join(t('dependencies.listSeparator')) }) : t('dependencies.allReady'))
+  } catch (error) {
+    dependencyStatus = {}
+    renderDependencies()
+    setText(result, t('dependencies.checkFailed', { error: friendlyError(error) }))
+  } finally {
+    dependencyCheckPending = false
+    button.disabled = false
+  }
+}
+
+function handleDependencyDownload(event: Event) {
+  const button = event.target instanceof Element ? event.target.closest<HTMLButtonElement>('[data-dependency-download]') : null
+  if (!button || !invoke) return
+  const component = button.dataset.dependencyDownload
+  void invoke('open_dependency_download', { component }).catch((error) => {
+    const message = t('notice.openFailed', { error: friendlyError(error) })
+    if (button.closest('dialog')) setText('[data-dependency-check-result]', message)
+    else showNotice(message)
+  })
 }
 
 function openLoginDialog() {
@@ -2599,6 +2688,13 @@ function render() {
           <div class="storage-summary"><div class="storage-heading"><span>${escapeHtml(t('settings.cache.title'))}</span><strong data-storage-value>—</strong></div><div class="storage-track"><span data-storage-bar style="width:0%"></span></div><p data-storage-note>${escapeHtml(t('common.loading'))}</p></div>
         </aside>
         <main class="main-content" id="main-content">
+          <section class="account-banner dependency-banner" data-dependency-banner hidden aria-labelledby="dependency-banner-heading">
+            <div class="dependency-banner-copy">
+              <strong id="dependency-banner-heading" data-dependency-banner-title></strong>
+              <ul data-dependency-items aria-live="polite"></ul>
+            </div>
+            <button class="icon-button" type="button" data-dependency-dismiss aria-label="${escapeHtml(t('dependencies.dismiss'))}">${icon('close')}</button>
+          </section>
           <section class="account-banner" data-account-banner hidden>
             <div><strong data-account-banner-title></strong><p data-account-banner-body></p></div>
             <div class="account-banner-actions"><button class="button secondary" type="button" data-account-export>${escapeHtml(t('banner.export'))}</button><button class="icon-button" type="button" data-account-dismiss aria-label="${escapeHtml(t('banner.dismiss'))}">${icon('close')}</button></div>
@@ -2668,6 +2764,7 @@ function render() {
         <button class="settings-nav-item" type="button" data-settings-jump="settings-cache">${escapeHtml(t('settings.nav.storage'))}</button>
         <button class="settings-nav-item" type="button" data-settings-jump="settings-update">${escapeHtml(t('settings.nav.update'))}</button>
         <button class="settings-nav-item" type="button" data-settings-jump="settings-appearance">${escapeHtml(t('settings.nav.appearance'))}</button>
+        <button class="settings-nav-item" type="button" data-settings-jump="settings-dependencies">${escapeHtml(t('settings.nav.dependencies'))}</button>
         <button class="settings-nav-item" type="button" data-settings-jump="settings-recovery">${escapeHtml(t('settings.nav.recovery'))}</button>
       </nav>
       <div class="settings-content">
@@ -2788,6 +2885,13 @@ function render() {
       <h3>${escapeHtml(t('settings.section.trash'))}</h3>
       <div class="setting-row"><div><strong>${escapeHtml(t('settings.trash.title'))}</strong><span>${escapeHtml(t('settings.trash.sub'))}</span></div><button class="setting-button inline" type="button" data-settings-action="trash-open"><span>${escapeHtml(t('settings.trash.open'))}</span></button></div>
     </div>
+    <div class="settings-section" id="settings-dependencies">
+      <h3>${escapeHtml(t('settings.section.dependencies'))}</h3>
+      <p class="settings-hint">${escapeHtml(t('dependencies.settingsHint'))}</p>
+      <div class="settings-inline"><button class="setting-button" type="button" data-settings-action="dependency-check">${escapeHtml(t('dependencies.check'))}</button></div>
+      <ul class="dependency-check-list" data-settings-dependencies></ul>
+      <p class="settings-hint" data-dependency-check-result aria-live="polite"></p>
+    </div>
     <div class="settings-section" id="settings-recovery">
       <h3>${escapeHtml(t('settings.section.recovery'))}</h3>
       <div class="settings-inline">
@@ -2893,6 +2997,8 @@ function render() {
       confirmMountStop()
     } else if (action === 'winfsp-download') {
       openWinfspDownload()
+    } else if (action === 'dependency-check') {
+      void refreshDependencies()
     } else if (action === 'trash-open') {
       settings.close()
       openTrashDialog()
@@ -2973,6 +3079,7 @@ function render() {
       window.open('https://github.com/winfsp/winfsp', '_blank', 'noopener,noreferrer')
     }
   })
+  settings.addEventListener('click', handleDependencyDownload)
   document.body.append(settings)
 
   const loginDialog = document.createElement('dialog')
@@ -3197,6 +3304,13 @@ function render() {
 }
 
 function bindInteractions() {
+  document.querySelector('[data-dependency-banner]')?.addEventListener('click', handleDependencyDownload)
+  void refreshDependencies()
+  document.querySelector<HTMLButtonElement>('[data-dependency-dismiss]')?.addEventListener('click', () => {
+    dependencyNoticeDismissed = true
+    document.querySelector<HTMLElement>('[data-dependency-banner]')!.hidden = true
+    document.querySelector<HTMLAnchorElement>('a[href="#settings"]')?.focus()
+  })
   const upload = document.querySelector<HTMLButtonElement>('#upload-button')
   const picker = document.querySelector<HTMLInputElement>('#file-picker')
   upload?.addEventListener('click', () => {
@@ -4566,7 +4680,6 @@ async function boot() {
   bindInteractions()
   bindTauriEvents()
   await refreshAll()
-  void refreshVcRuntimeStatus()
   startPolling()
   if (uiSettings.update_manifest && uiSettings.update_public_key) void checkUpdate(true)
 }

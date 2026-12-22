@@ -327,6 +327,9 @@ fn validate_mountpoint(mountpoint: &str) -> Result<String, String> {
 
 const WINFSP_REPOSITORY_URL: &str = "https://github.com/winfsp/winfsp";
 const WINFSP_DOWNLOAD_URL: &str = "https://winfsp.dev/";
+const VC_RUNTIME_DOWNLOAD_URL: &str =
+    "https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist";
+const WEBVIEW2_DOWNLOAD_URL: &str = "https://developer.microsoft.com/microsoft-edge/webview2/";
 
 const VC_RUNTIME_DLLS: [&str; 3] = ["msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll"];
 
@@ -3673,6 +3676,25 @@ fn vc_runtime_status() -> Value {
 }
 
 #[tauri::command]
+fn dependency_status() -> Value {
+    json!({
+        "vc_runtime": {
+            "installed": missing_vc_runtime_components().is_empty(),
+            "download_url": VC_RUNTIME_DOWNLOAD_URL,
+        },
+        "webview2": {
+            // The calling Windows webview is itself a running WebView2 instance.
+            "installed": cfg!(windows),
+            "download_url": WEBVIEW2_DOWNLOAD_URL,
+        },
+        "winfsp": {
+            "installed": winfsp_runtime_installed(),
+            "download_url": WINFSP_DOWNLOAD_URL,
+        },
+    })
+}
+
+#[tauri::command]
 fn winfsp_status() -> Value {
     json!({
         "installed": winfsp_runtime_installed(),
@@ -3688,6 +3710,17 @@ fn open_winfsp_repository() -> Result<(), String> {
 #[tauri::command]
 fn open_winfsp_site() -> Result<(), String> {
     open_external_url(WINFSP_DOWNLOAD_URL)
+}
+
+#[tauri::command]
+fn open_dependency_download(component: String) -> Result<(), String> {
+    let url = match component.as_str() {
+        "vc_runtime" => VC_RUNTIME_DOWNLOAD_URL,
+        "webview2" => WEBVIEW2_DOWNLOAD_URL,
+        "winfsp" => WINFSP_DOWNLOAD_URL,
+        _ => return Err("dependency_unknown".into()),
+    };
+    open_external_url(url)
 }
 
 fn start_mount(
@@ -4062,7 +4095,9 @@ pub fn run() {
             remote_cancel,
             remote_retry,
             vc_runtime_status,
+            dependency_status,
             winfsp_status,
+            open_dependency_download,
             open_winfsp_repository,
             open_winfsp_site,
             mount_start,
@@ -4178,6 +4213,14 @@ mod tests {
         }
         unregister_vault_key(&root);
         Ok(())
+    }
+
+    #[test]
+    fn dependency_download_rejects_unlisted_targets() {
+        assert_eq!(
+            open_dependency_download("https://example.invalid".into()),
+            Err("dependency_unknown".into())
+        );
     }
 
     #[test]
