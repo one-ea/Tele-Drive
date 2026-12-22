@@ -2,6 +2,10 @@
 
 以下为本地版本里程碑，公开下载以实际发布的附件为准。 / These milestones describe local builds. Only published release assets are public downloads.
 
+## 0.1.18 — 2026-12-22
+
+- 安装器不再弹出 VC++ 运行库提醒。启动后，窗口顶部会列出缺少的组件和对应功能；在“设置 → 运行组件”中可重新检查或打开官方下载页。 / Setup no longer prompts for the VC++ runtime. A startup banner explains which features need missing components. Use Settings → Dependencies to check again or open official download pages.
+
 ## 0.1.17 — 2026-12-22
 
 - 新增本地自签 Authenticode 流程：`scripts/self-signed-cert.ps1` 创建/信任当前用户证书，`scripts/code-sign.ps1` 与 `package-release.ps1 -SelfSign` 为桌面程序、NSIS 安装器/卸载器、便携版和 CLI 签名；自签仅用于本机起步测试，公开分发仍需受信任证书。 / Added a local self-signed Authenticode workflow: `scripts/self-signed-cert.ps1` creates/trusts a current-user certificate and `scripts/code-sign.ps1` with `package-release.ps1 -SelfSign` signs the desktop app, NSIS installer/uninstaller, portable app and CLI; self-signing is for local testing only and public distribution still requires a trusted certificate.

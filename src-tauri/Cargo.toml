@@ -1,6 +1,6 @@
 [package]
 name = "tele-drive-desktop"
-version = "0.1.17"
+version = "0.1.18"
 license = "GPL-3.0-only"
 description = "Tele-Drive desktop application"
 authors = ["Tele-Drive"]
