@@ -15,7 +15,6 @@
 <p align="center">
   <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a> ·
   <a href="https://github.com/one-ea/Tele-Drive/wiki">Wiki</a> ·
-  <a href="https://github.com/one-ea/Tele-Drive/releases">Releases</a> ·
   <a href="CONTRIBUTING.md">Contributing</a>
 </p>
 
