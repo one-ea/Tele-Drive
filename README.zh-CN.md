@@ -14,7 +14,6 @@
 
 <p align="center">
   <a href="README.md">English</a> · <strong>简体中文</strong> ·
-  <a href="https://github.com/one-ea/Tele-Drive/wiki/%E9%A6%96%E9%A1%B5">项目 Wiki</a> ·
   <a href="CONTRIBUTING.md">贡献指南</a>
 </p>
 
