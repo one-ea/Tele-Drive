@@ -6,7 +6,7 @@
 <p align="center"><strong>Telegram files, organized on your Windows desktop.</strong></p>
 
 <p align="center">
-  <img alt="Version 0.1.17" src="https://img.shields.io/badge/version-0.1.17-214e81?style=flat-square" />
+  <img alt="Version 0.1.18" src="https://img.shields.io/badge/version-0.1.18-214e81?style=flat-square" />
   <img alt="Windows 10/11 x64" src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078d7?style=flat-square" />
   <a href="https://github.com/one-ea/Tele-Drive/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/one-ea/Tele-Drive/actions/workflows/ci.yml/badge.svg?branch=main" /></a>
   <a href="LICENSE"><img alt="GPL-3.0-only" src="https://img.shields.io/badge/license-GPL--3.0--only-436953?style=flat-square" /></a>
@@ -45,7 +45,7 @@ The project combines a Rust core, a Tauri 2 desktop shell and a TypeScript inter
 
 ## Release status
 
-The latest public source snapshot is **0.1.17**. GitHub Releases currently contain source archives only; **there is no public installer or executable**. Use [Build from source](https://github.com/one-ea/Tele-Drive/wiki/Build-from-Source) to create local packages.
+The latest public source snapshot is **0.1.18**. GitHub Releases currently contain source archives only; **there is no public installer or executable**. Use [Build from source](https://github.com/one-ea/Tele-Drive/wiki/Build-from-Source) to create local packages.
 
 Public binary distribution is pending final dependency-license review and trusted Windows code signing. Local self-signed Authenticode builds are for testing on machines that explicitly trust the certificate. Other computers will not trust a self-signed certificate automatically.
 
