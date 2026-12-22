@@ -3,9 +3,7 @@
 </p>
 
 <h1 align="center">Tele-Drive</h1>
-
 <p align="center"><strong>Telegram files, organized on your Windows desktop.</strong></p>
-<p align="center">把 Telegram 文件整理成桌面文件空间</p>
 
 <p align="center">
   <img alt="Version 0.1.17" src="https://img.shields.io/badge/version-0.1.17-214e81?style=flat-square" />
@@ -15,11 +13,12 @@
 </p>
 
 <p align="center">
-  <a href="#简体中文">简体中文</a> · <a href="#english">English</a> ·
+  <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a> ·
   <a href="https://github.com/one-ea/Tele-Drive/wiki">Wiki</a> ·
   <a href="https://github.com/one-ea/Tele-Drive/releases">Releases</a> ·
   <a href="SECURITY.md">Security</a> ·
-  <a href="CONTRIBUTING.md">Contributing</a>
+  <a href="CONTRIBUTING.md">Contributing</a> ·
+  <a href="CODE_OF_CONDUCT.md">Code of conduct</a>
 </p>
 
 <p align="center">
@@ -28,91 +27,61 @@
     <img src="docs/brand/light.png" alt="Tele-Drive file browser and transfer queue; screenshots use sample data" />
   </picture>
 </p>
+<p align="center">Screenshots use sample data.</p>
 
-<a id="简体中文"></a>
+## What it is
 
-## 简体中文
-
-**Tele-Drive 把私有 Telegram 超级群里的文件整理成 Windows 桌面文件空间。** 用论坛话题映射文件夹，在桌面端浏览、上传、下载和预览；需要时可通过 WinFsp 挂载盘符，在资源管理器里编辑本地暂存文件。
-
-项目由 Rust 核心、Tauri 2 和 TypeScript 界面组成。命令行工具与桌面端共享存储、传输、同步和恢复服务，采用 GPL-3.0-only 许可。
-
-### 项目状态
-
-当前公开源码版本为 **0.1.17**。GitHub Releases 只提供源码快照，**目前没有公开安装包或可执行文件**。本地构建所需环境、依赖和步骤见 [Wiki：开发与构建](https://github.com/one-ea/Tele-Drive/wiki/Development)。
-
-公开二进制仍待完成依赖许可核对和受信任的 Windows 代码签名。项目提供的本地自签 Authenticode 只适合已信任证书的机器测试，其他电脑不会自动信任该证书。
-
-### 主要能力
-
-- Telegram 文件浏览、上传、下载、校验和按需预览
-- 可恢复的分片传输、任务队列、重试和范围读取
-- 本地目录索引、暂存、回收站、版本恢复和文件引用导入
-- 单向备份、镜像、双向同步、冲突记录、快照和审计
-- 可选客户端加密、保险库和暂存加密
-- 可选 WinFsp 盘符挂载，写入先落入本地暂存
-- Windows Classic 风格浅色/深色桌面界面，支持简体中文与英文
-
-> **写入盘符只会暂存到本机。** 挂载期间，同一仓库的上传、同步和维护会暂停。卸载盘符后，再从应用上传暂存内容。重要文件请保留独立备份。
-
-### 需要知道的事
-
-- **现在没有公开安装包。** 本仓库提供源码；自编译请从 Wiki 的[构建指南](https://github.com/one-ea/Tele-Drive/wiki/Build-from-Source)开始。
-- 桌面版依赖 WebView2 和 Microsoft Visual C++ 2015–2022 Redistributable (x64)。需要挂载盘符时，再从 [WinFsp 官网](https://winfsp.dev/) 单独安装 WinFsp。这些系统依赖不随 Tele-Drive 分发。
-- 使用应用需要 Telegram `api_id` / `api_hash`，并由用户登录和创建或绑定私有论坛存储空间。
-- 加密、同步删除和挂载都会影响数据或恢复方式。启用前请查看 Wiki 的[风险说明](https://github.com/one-ea/Tele-Drive/wiki/Risk-Warnings)，并保管独立恢复材料和重要文件备份。
-
-### 文档与社区
-
-| 你要做什么 | 从这里开始 |
-| --- | --- |
-| 看当前有没有可下载版本 | [发布状态与环境要求](#项目状态) |
-| 自行构建或运行测试 | Wiki [Build from source](https://github.com/one-ea/Tele-Drive/wiki/Build-from-Source) |
-| 排查缺少运行库或常见问题 | Wiki [FAQ](https://github.com/one-ea/Tele-Drive/wiki/FAQ) |
-| 理解加密、同步删除或挂载风险 | Wiki [风险提示](https://github.com/one-ea/Tele-Drive/wiki/Risk-Warnings) |
-| 了解项目设计 | Wiki [产品范围](https://github.com/one-ea/Tele-Drive/wiki/Product) · [架构](https://github.com/one-ea/Tele-Drive/wiki/Architecture) |
-| 提交缺陷或改进 | [Issue 模板](https://github.com/one-ea/Tele-Drive/issues/new/choose) · [贡献指南](CONTRIBUTING.md) |
-| 私下报告安全问题 | [安全政策](SECURITY.md) |
-
-## English
-
-**Tele-Drive turns files in a private Telegram supergroup into a Windows desktop file space.** Map forum topics to folders, browse and transfer files in the desktop app, or optionally mount a drive letter through WinFsp to edit locally staged files in Explorer.
+**Tele-Drive turns files in a private Telegram supergroup into a Windows desktop file space.** Forum topics map to folders. Browse, upload, download and preview files in the desktop app, or optionally mount a drive letter through WinFsp and edit locally staged files in Explorer.
 
 The project combines a Rust core, a Tauri 2 desktop shell and a TypeScript interface. The CLI and desktop app share storage, transfer, sync and recovery services. Tele-Drive is licensed under GPL-3.0-only.
 
-### Project status
+## Features
 
-The latest public source snapshot is **0.1.17**. GitHub Releases contain source archives only; **no installer or executable is currently published**. See the [Wiki development guide](https://github.com/one-ea/Tele-Drive/wiki/Development) for prerequisites and local build steps.
-
-Public binary distribution is pending dependency-license review and trusted Windows code signing. The local self-signed Authenticode workflow is for testing on machines where its certificate is explicitly trusted; other computers will not trust it automatically.
-
-### Features
-
-- Browse, upload, download, verify and preview files stored through Telegram
-- Resumable chunked transfers, task queues, retries and bounded range reads
+- Telegram file browsing, upload, download, verification and on-demand preview
+- Resumable chunk transfers, task queue, retries and bounded range reads
 - Local index, staging, recycle bin, version recovery and imported file references
 - One-way backup, mirroring, two-way sync, conflict history, snapshots and audits
 - Optional client-side encryption, vault and staging encryption
-- Optional WinFsp drive mounting with local staging for writes
-- Windows Classic-inspired light and dark UI in Simplified Chinese and English
+- Optional WinFsp drive mounting; writes stay local until explicitly uploaded
+- Windows Classic-inspired light and dark desktop UI in Simplified Chinese and English
 
-> **Writing to a mounted drive stages files locally.** Uploads, sync and maintenance for that repository pause while the drive is mounted. Unmount before uploading staged files. Keep independent backups of important data.
+> **Mounted-drive writes are local staging.** Uploads, sync and maintenance for that repository pause while the drive is mounted. Unmount before uploading staged files. Keep independent backups of important data.
 
-### Getting started
+## Release status
 
-There is no public binary download yet. To build from source, start with the [Wiki home](https://github.com/one-ea/Tele-Drive/wiki) and [development guide](https://github.com/one-ea/Tele-Drive/wiki/Development). The desktop app requires WebView2 and Microsoft Visual C++ 2015–2022 Redistributable (x64). Drive mounting additionally requires WinFsp, installed separately from the [official site](https://winfsp.dev/). This project does not redistribute these system runtimes.
+The latest public source snapshot is **0.1.17**. GitHub Releases currently contain source archives only; **there is no public installer or executable**. Use [Build from source](https://github.com/one-ea/Tele-Drive/wiki/Build-from-Source) to create local packages.
 
-For first use, configure Telegram `api_id` / `api_hash`, sign in and create or bind a private forum storage space. Before enabling encryption, read the Wiki [risk guide](https://github.com/one-ea/Tele-Drive/wiki/Risk-Warnings) and store recovery material safely.
+Public binary distribution is pending final dependency-license review and trusted Windows code signing. Local self-signed Authenticode builds are for testing on machines that explicitly trust the certificate. Other computers will not trust a self-signed certificate automatically.
 
-### Documentation and community
+## Requirements
 
-| Goal | Start here |
-| --- | --- |
-| Understand features and limitations | [Product](https://github.com/one-ea/Tele-Drive/wiki/Product) · [Risk warnings](https://github.com/one-ea/Tele-Drive/wiki/Risk-Warnings) |
-| Build, test or self-sign locally | [Development](https://github.com/one-ea/Tele-Drive/wiki/Development) · [Validation](https://github.com/one-ea/Tele-Drive/wiki/Validation) |
-| Understand architecture and desktop design | [Architecture](https://github.com/one-ea/Tele-Drive/wiki/Architecture) · [Design](https://github.com/one-ea/Tele-Drive/wiki/Design) |
-| Review dependencies and distribution | [Native distribution](https://github.com/one-ea/Tele-Drive/wiki/Native-Distribution) · [Third-party notices](docs/THIRD-PARTY-NOTICES.md) |
-| Report a bug or propose an improvement | [Issue templates](https://github.com/one-ea/Tele-Drive/issues/new/choose) · [Contributing](CONTRIBUTING.md) · [Code of conduct](CODE_OF_CONDUCT.md) |
-| Report a security issue privately | [Security policy](SECURITY.md) |
+- Windows 10/11 x64, WebView2 and Microsoft Visual C++ 2015–2022 Redistributable (x64) for the desktop app
+- Telegram `api_id` / `api_hash` and a Telegram account you control
+- WinFsp installed separately from <https://winfsp.dev/> only when using drive-letter mounting
 
-Tele-Drive is independent of Telegram and the similarly named Tele2Drive project. It uses the [GPL-3.0-only](LICENSE) license. Third-party notices are maintained in [`docs/THIRD-PARTY-NOTICES.md`](docs/THIRD-PARTY-NOTICES.md).
+Tele-Drive does not bundle the Visual C++ runtime or WinFsp. See [FAQ](https://github.com/one-ea/Tele-Drive/wiki/FAQ) for missing-runtime and storage questions. Read [Risk warnings](https://github.com/one-ea/Tele-Drive/wiki/Risk-Warnings) before enabling encryption, sync deletion or mounting.
+
+## Quick start
+
+1. Configure Telegram `api_id` / `api_hash` and sign in.
+2. Create or bind a private forum storage space, then upload and verify a file.
+3. Enable encrypted storage before uploading sensitive content, and store recovery material separately.
+4. Install WinFsp only if you need a drive letter. Unmount before uploading locally staged writes.
+
+There is no public binary download yet. For a local desktop build, follow [Build from source](https://github.com/one-ea/Tele-Drive/wiki/Build-from-Source). For development commands and packaging, use the [Development reference](https://github.com/one-ea/Tele-Drive/wiki/Development).
+
+## Documentation
+
+- [Wiki home](https://github.com/one-ea/Tele-Drive/wiki): documentation index in English and Simplified Chinese
+- [Build from source](https://github.com/one-ea/Tele-Drive/wiki/Build-from-Source) · [FAQ](https://github.com/one-ea/Tele-Drive/wiki/FAQ)
+- [Product](https://github.com/one-ea/Tele-Drive/wiki/Product) · [Architecture](https://github.com/one-ea/Tele-Drive/wiki/Architecture) · [Risk warnings](https://github.com/one-ea/Tele-Drive/wiki/Risk-Warnings)
+- [Native distribution](https://github.com/one-ea/Tele-Drive/wiki/Native-Distribution) · [Validation](https://github.com/one-ea/Tele-Drive/wiki/Validation) · [Roadmap](https://github.com/one-ea/Tele-Drive/wiki/Roadmap)
+- [Third-party notices](docs/THIRD-PARTY-NOTICES.md) · [Changelog](CHANGELOG.md)
+
+## Community
+
+- Report a bug or suggest a feature through the [issue forms](https://github.com/one-ea/Tele-Drive/issues/new/choose).
+- Read [Contributing](CONTRIBUTING.md) and the [Code of conduct](CODE_OF_CONDUCT.md) before sending changes.
+- Report security issues privately using [GitHub Security Advisories](https://github.com/one-ea/Tele-Drive/security/advisories/new); see [SECURITY.md](SECURITY.md).
+
+Tele-Drive is independent of Telegram and the similarly named Tele2Drive project. Third-party components remain under their own licenses; see [third-party notices](docs/THIRD-PARTY-NOTICES.md).
