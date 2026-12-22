@@ -235,8 +235,6 @@ struct UiSettings {
     close_to_tray: bool,
     mountpoint: String,
     tdlib_path: String,
-    update_manifest: String,
-    update_public_key: String,
     auto_start: bool,
     auto_mount: bool,
 }
@@ -249,8 +247,6 @@ impl Default for UiSettings {
             close_to_tray: true,
             mountpoint: "T:".into(),
             tdlib_path: String::new(),
-            update_manifest: String::new(),
-            update_public_key: String::new(),
             auto_start: false,
             auto_mount: false,
         }
@@ -2082,109 +2078,6 @@ fn upload_mode_set(
         _ => return Err("invalid upload mode".into()),
     };
     tele_drive_cli::cache::set_upload_mode(&root, mode).map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-async fn update_check(
-    manifest: String,
-    public_key: String,
-    artifact_dir: Option<String>,
-) -> Result<serde_json::Value, String> {
-    let manifest = manifest.trim().to_string();
-    let public_key = public_key.trim().to_string();
-    if manifest.is_empty() || public_key.is_empty() {
-        return Err("release_source_missing".into());
-    }
-    tauri::async_runtime::spawn_blocking(move || {
-        let artifact_dir = artifact_dir
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(Path::new);
-        tele_drive_cli::release::check(
-            &manifest,
-            Path::new(&public_key),
-            env!("CARGO_PKG_VERSION"),
-            artifact_dir,
-        )
-        .map_err(|error| error.to_string())
-    })
-    .await
-    .map_err(|error| error.to_string())?
-}
-
-fn fetch_update_into(
-    manifest: &str,
-    public_key: &str,
-    destination: &Path,
-) -> Result<serde_json::Value, String> {
-    let manifest = manifest.trim();
-    let public_key = public_key.trim();
-    if manifest.is_empty() || public_key.is_empty() {
-        return Err("release_source_missing".into());
-    }
-    tele_drive_cli::release::fetch_artifact(
-        manifest,
-        Path::new(public_key),
-        destination,
-        Some("installer"),
-        None,
-        Some(env!("CARGO_PKG_VERSION")),
-    )
-    .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-async fn update_fetch(
-    manifest: String,
-    public_key: String,
-    app: tauri::AppHandle,
-) -> Result<serde_json::Value, String> {
-    let app_handle = app.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let root = repository_root(None, &app_handle);
-        fetch_update_into(&manifest, &public_key, &root.join("updates"))
-    })
-    .await
-    .map_err(|error| error.to_string())?
-}
-
-#[tauri::command]
-async fn update_install(
-    manifest: String,
-    public_key: String,
-    app: tauri::AppHandle,
-    silent: Option<bool>,
-) -> Result<serde_json::Value, String> {
-    let manifest = manifest.trim().to_string();
-    let public_key = public_key.trim().to_string();
-    if manifest.is_empty() || public_key.is_empty() {
-        return Err("release_source_missing".into());
-    }
-    let app_handle = app.clone();
-    let report = tauri::async_runtime::spawn_blocking(move || {
-        let root = repository_root(None, &app_handle);
-        tele_drive_cli::release::install_update(
-            &manifest,
-            Path::new(&public_key),
-            env!("CARGO_PKG_VERSION"),
-            &root.join("updates"),
-            Some("installer"),
-            None,
-            true,
-            silent.unwrap_or(true),
-        )
-        .map_err(|error| error.to_string())
-    })
-    .await
-    .map_err(|error| error.to_string())??;
-    if report["launched"] == true {
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(500));
-            app.exit(0);
-        });
-    }
-    Ok(report)
 }
 
 #[tauri::command]
@@ -4057,9 +3950,6 @@ pub fn run() {
             diagnostics_export,
             activity_log_tail,
             upload_mode_set,
-            update_check,
-            update_fetch,
-            update_install,
             content_backup_verify,
             content_backup_restore,
             sync_run_start,
@@ -4279,155 +4169,6 @@ mod tests {
             find_bundled_tdlib(Some(&exe), Some(&resources)).as_deref(),
             Some(portable_dll.as_path())
         );
-        Ok(())
-    }
-
-    #[test]
-    fn update_check_command_verifies_signed_manifest_and_artifacts(
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        let directory = tempfile::tempdir()?;
-        let private = directory.path().join("release-private.json");
-        let public = directory.path().join("release-public.json");
-        tele_drive_cli::release::keygen(&private, &public)?;
-        let artifact_dir = directory.path().join("artifacts");
-        std::fs::create_dir_all(&artifact_dir)?;
-        let installer = artifact_dir.join("Tele-Drive_0.2.0_x64-setup.exe");
-        std::fs::write(&installer, b"installer bytes")?;
-        let manifest = tele_drive_cli::release::create_signed_manifest(
-            "0.2.0",
-            "stable",
-            "test release",
-            "windows-x86_64",
-            Some("https://updates.example.test/releases"),
-            &[("installer".into(), installer)],
-            &private,
-            Some("2026-12-19T00:00:00Z"),
-        )?;
-        let manifest_path = directory.path().join("tele-drive-update.json");
-        tele_drive_cli::release::save_manifest(&manifest_path, &manifest)?;
-        let report = tauri::async_runtime::block_on(update_check(
-            manifest_path.to_string_lossy().to_string(),
-            public.to_string_lossy().to_string(),
-            Some(artifact_dir.to_string_lossy().to_string()),
-        ))
-        .map_err(|error| -> Box<dyn std::error::Error> { error.into() })?;
-        assert_eq!(report["status"], "update_available");
-        assert_eq!(report["update_available"], true);
-        assert_eq!(report["signature_valid"], true);
-        assert_eq!(report["artifacts_verified"], 1);
-        assert_eq!(report["current_version"], env!("CARGO_PKG_VERSION"));
-
-        let empty = tauri::async_runtime::block_on(update_check(
-            " ".into(),
-            public.to_string_lossy().to_string(),
-            None,
-        ));
-        assert!(empty.is_err());
-        Ok(())
-    }
-
-    #[test]
-    fn update_fetch_command_resumes_partial_download_and_verifies_digest(
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        use std::io::{BufRead, BufReader, Write};
-        use std::net::TcpListener;
-        use std::sync::mpsc;
-        use std::thread;
-
-        let directory = tempfile::tempdir()?;
-        let private = directory.path().join("release-private.json");
-        let public = directory.path().join("release-public.json");
-        tele_drive_cli::release::keygen(&private, &public)?;
-        let payload: Vec<u8> = (0..40_000_u32)
-            .map(|value| ((value * 31 + 7) % 251) as u8)
-            .collect();
-        let source = directory.path().join("Tele-Drive_0.2.0_x64-setup.exe");
-        std::fs::write(&source, &payload)?;
-        let digest = file_sha256(&source)?;
-
-        let listener = TcpListener::bind("127.0.0.1:0")?;
-        let port = listener.local_addr()?.port();
-        let base = format!("http://127.0.0.1:{port}");
-        let manifest = tele_drive_cli::release::create_signed_manifest(
-            "0.2.0",
-            "stable",
-            "resume test",
-            "windows-x86_64",
-            Some(&base),
-            &[("installer".to_string(), source.clone())],
-            &private,
-            Some("2026-12-19T00:00:00Z"),
-        )?;
-        let manifest_path = directory.path().join("tele-drive-update.json");
-        tele_drive_cli::release::save_manifest(&manifest_path, &manifest)?;
-        let destination = directory.path().join("updates");
-        std::fs::create_dir_all(&destination)?;
-        let part = destination.join("Tele-Drive_0.2.0_x64-setup.exe.part");
-        std::fs::write(&part, &payload[..7_000])?;
-
-        let (range_tx, range_rx) = mpsc::channel();
-        let payload_for_server = payload.clone();
-        let server = thread::spawn(move || -> Result<(), String> {
-            let (mut stream, _) = listener.accept().map_err(|error| error.to_string())?;
-            let mut reader = BufReader::new(stream.try_clone().map_err(|error| error.to_string())?);
-            let mut line = String::new();
-            reader
-                .read_line(&mut line)
-                .map_err(|error| error.to_string())?;
-            let mut range = None;
-            loop {
-                line.clear();
-                reader
-                    .read_line(&mut line)
-                    .map_err(|error| error.to_string())?;
-                if line == "\r\n" || line.is_empty() {
-                    break;
-                }
-                if let Some(value) = line.strip_prefix("range:") {
-                    range = Some(value.trim().to_string());
-                }
-            }
-            let _ = range_tx.send(range.clone());
-            let start = range
-                .and_then(|value| value.strip_prefix("bytes=").map(ToOwned::to_owned))
-                .and_then(|value| value.strip_suffix('-').map(ToOwned::to_owned))
-                .and_then(|value| value.parse::<usize>().ok())
-                .ok_or_else(|| "missing range header".to_string())?;
-            let remaining = &payload_for_server[start..];
-            write!(
-                stream,
-                "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {}-{}/{}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                start,
-                payload_for_server.len() - 1,
-                payload_for_server.len(),
-                remaining.len()
-            )
-            .map_err(|error| error.to_string())?;
-            stream
-                .write_all(remaining)
-                .map_err(|error| error.to_string())?;
-            Ok(())
-        });
-
-        let report = fetch_update_into(
-            &manifest_path.to_string_lossy(),
-            &public.to_string_lossy(),
-            &destination,
-        )
-        .map_err(|error| -> Box<dyn std::error::Error> { error.into() })?;
-        assert_eq!(report["status"], "downloaded");
-        assert_eq!(report["resumed_from"], 7_000);
-        assert_eq!(report["downloaded_bytes"], 33_000);
-        assert_eq!(report["sha256"], digest);
-        assert_eq!(
-            range_rx.recv().map_err(|error| error.to_string())?,
-            Some("bytes=7000-".into())
-        );
-        let final_path = destination.join("Tele-Drive_0.2.0_x64-setup.exe");
-        assert_eq!(std::fs::read(&final_path)?, payload);
-        assert!(!part.exists());
-        server.join().map_err(|_| "server thread panicked")??;
-        assert!(fetch_update_into(" ", &public.to_string_lossy(), &destination).is_err());
         Ok(())
     }
 

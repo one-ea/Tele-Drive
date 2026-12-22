@@ -210,8 +210,6 @@ type UiSettings = {
   close_to_tray: boolean
   mountpoint: string
   tdlib_path: string
-  update_manifest: string
-  update_public_key: string
   auto_start: boolean
   auto_mount: boolean
 }
@@ -298,8 +296,6 @@ const defaultUiSettings: UiSettings = {
   close_to_tray: true,
   mountpoint: 'T:',
   tdlib_path: '',
-  update_manifest: '',
-  update_public_key: '',
   auto_start: false,
   auto_mount: false,
 }
@@ -2179,159 +2175,6 @@ async function doExportDiagnostics(output: string) {
   }
 }
 
-function readUpdateSourceInputs() {
-  uiSettings.update_manifest = document.querySelector<HTMLInputElement>('#setting-update-manifest')?.value.trim() ?? ''
-  uiSettings.update_public_key = document.querySelector<HTMLInputElement>('#setting-update-public-key')?.value.trim() ?? ''
-}
-
-async function saveUpdateSource() {
-  readUpdateSourceInputs()
-  await persistUiSettings()
-  showNotice(t('settings.update.saved'))
-}
-
-type UpdateCheckReport = {
-  status: 'update_available' | 'up_to_date' | 'downgrade' | string
-  update_available: boolean
-  signature_valid: boolean
-  current_version: string
-  version: string
-  channel: string
-  notes?: string
-  artifacts_verified?: number | null
-}
-
-async function checkUpdate(silent = false) {
-  const resultLabel = document.querySelector<HTMLElement>('[data-update-result]')
-  if (!invoke) {
-    if (!silent) showNotice(t('notice.actionUnavailable'))
-    return
-  }
-  readUpdateSourceInputs()
-  if (!uiSettings.update_manifest || !uiSettings.update_public_key) {
-    if (!silent) {
-      const text = t('settings.update.missing')
-      if (resultLabel) resultLabel.textContent = text
-      showNotice(text)
-    }
-    return
-  }
-  if (!silent) {
-    await persistUiSettings()
-    if (resultLabel) resultLabel.textContent = t('common.loading')
-  }
-  try {
-    const report = await invoke<UpdateCheckReport>('update_check', {
-      manifest: uiSettings.update_manifest,
-      publicKey: uiSettings.update_public_key,
-      artifactDir: null,
-    })
-    const text = report.update_available
-      ? t('settings.update.available', { version: report.version, current: report.current_version, channel: report.channel })
-      : report.status === 'up_to_date'
-        ? t('settings.update.upToDate', { version: report.version })
-        : t('settings.update.downgrade', { version: report.version, current: report.current_version })
-    if (resultLabel) resultLabel.textContent = text
-    if (!silent || report.update_available) showNotice(text)
-  } catch (error) {
-    const text = t('settings.update.failed', { error: friendlyError(error) })
-    if (resultLabel) resultLabel.textContent = text
-    if (!silent) showNotice(text)
-  }
-}
-
-type UpdateFetchReport = {
-  status: 'downloaded' | 'already_present' | 'up_to_date' | string
-  version?: string
-  resumed_from?: number
-  downloaded_bytes?: number
-  size?: number
-}
-
-async function fetchUpdate() {
-  if (!invoke) {
-    showNotice(t('notice.actionUnavailable'))
-    return
-  }
-  readUpdateSourceInputs()
-  const resultLabel = document.querySelector<HTMLElement>('[data-update-result]')
-  if (!uiSettings.update_manifest || !uiSettings.update_public_key) {
-    const text = t('settings.update.missing')
-    if (resultLabel) resultLabel.textContent = text
-    showNotice(text)
-    return
-  }
-  await persistUiSettings()
-  if (resultLabel) resultLabel.textContent = t('settings.update.fetching')
-  try {
-    const report = await invoke<UpdateFetchReport>('update_fetch', {
-      manifest: uiSettings.update_manifest,
-      publicKey: uiSettings.update_public_key,
-    })
-    const version = report.version ?? ''
-    const size = formatBytes(report.size ?? 0)
-    const resumed = report.resumed_from ?? 0
-    const text = report.status === 'up_to_date'
-      ? t('settings.update.upToDate', { version })
-      : report.status === 'already_present'
-        ? t('settings.update.alreadyPresent', { version })
-        : report.status === 'downloaded' && resumed > 0
-          ? t('settings.update.resumed', { version, resumed: formatBytes(resumed), size })
-          : t('settings.update.downloaded', { version, size })
-    if (resultLabel) resultLabel.textContent = text
-    showNotice(text)
-  } catch (error) {
-    const text = t('settings.update.fetchFailed', { error: friendlyError(error) })
-    if (resultLabel) resultLabel.textContent = text
-    showNotice(text)
-  }
-}
-
-function confirmUpdateInstall() {
-  if (!invoke) {
-    showNotice(t('notice.actionUnavailable'))
-    return
-  }
-  readUpdateSourceInputs()
-  if (!uiSettings.update_manifest || !uiSettings.update_public_key) {
-    showNotice(t('settings.update.missing'))
-    return
-  }
-  openRiskDialog({
-    level: 'yellow',
-    title: t('risk.updateInstall.title'),
-    body: t('risk.updateInstall.body'),
-    action: t('risk.updateInstall.action'),
-    risk: t('risk.updateInstall.level'),
-    onConfirm: () => void installUpdate(),
-  })
-}
-
-async function installUpdate() {
-  if (!invoke) return
-  const resultLabel = document.querySelector<HTMLElement>('[data-update-result]')
-  await persistUiSettings()
-  if (resultLabel) resultLabel.textContent = t('settings.update.installing')
-  try {
-    const report = await invoke<{ launched?: boolean; status?: string; version?: string }>('update_install', {
-      manifest: uiSettings.update_manifest,
-      publicKey: uiSettings.update_public_key,
-      silent: true,
-    })
-    const text = report.launched
-      ? t('settings.update.installedLaunching', { version: report.version ?? '' })
-      : report.status === 'up_to_date'
-        ? t('settings.update.upToDate', { version: report.version ?? '' })
-        : t('settings.update.downloadedNotLaunched', { version: report.version ?? '' })
-    if (resultLabel) resultLabel.textContent = text
-    showNotice(text)
-  } catch (error) {
-    const text = t('settings.update.failed', { error: friendlyError(error) })
-    if (resultLabel) resultLabel.textContent = text
-    showNotice(text)
-  }
-}
-
 async function doExportRecovery(output: string) {
   if (!invoke) return
   try {
@@ -2479,10 +2322,6 @@ function applySettingsValues() {
   if (uploadMode) uploadMode.value = desktopStatus.cache_policy?.upload_mode ?? 'staged'
   const mountpoint = dialog.querySelector<HTMLInputElement>('#setting-mountpoint')
   if (mountpoint && document.activeElement !== mountpoint) mountpoint.value = uiSettings.mountpoint
-  const updateManifest = dialog.querySelector<HTMLInputElement>('#setting-update-manifest')
-  if (updateManifest && document.activeElement !== updateManifest) updateManifest.value = uiSettings.update_manifest
-  const updatePublicKey = dialog.querySelector<HTMLInputElement>('#setting-update-public-key')
-  if (updatePublicKey && document.activeElement !== updatePublicKey) updatePublicKey.value = uiSettings.update_public_key
   const mountStart = dialog.querySelector<HTMLButtonElement>('[data-settings-action="mount-start"]')
   const mountStop = dialog.querySelector<HTMLButtonElement>('[data-settings-action="mount-stop"]')
   if (mountStart) mountStart.disabled = isMounted()
@@ -2762,7 +2601,7 @@ function render() {
         <button class="settings-nav-item is-active" type="button" data-settings-jump="settings-connection">${escapeHtml(t('settings.nav.connection'))}</button>
         <button class="settings-nav-item" type="button" data-settings-jump="settings-imports">${escapeHtml(t('settings.nav.sync'))}</button>
         <button class="settings-nav-item" type="button" data-settings-jump="settings-cache">${escapeHtml(t('settings.nav.storage'))}</button>
-        <button class="settings-nav-item" type="button" data-settings-jump="settings-update">${escapeHtml(t('settings.nav.update'))}</button>
+        <button class="settings-nav-item" type="button" data-settings-jump="settings-diagnostics">${escapeHtml(t('settings.nav.diagnostics'))}</button>
         <button class="settings-nav-item" type="button" data-settings-jump="settings-appearance">${escapeHtml(t('settings.nav.appearance'))}</button>
         <button class="settings-nav-item" type="button" data-settings-jump="settings-dependencies">${escapeHtml(t('settings.nav.dependencies'))}</button>
         <button class="settings-nav-item" type="button" data-settings-jump="settings-recovery">${escapeHtml(t('settings.nav.recovery'))}</button>
@@ -2836,22 +2675,7 @@ function render() {
       </div>
       <p class="settings-hint">${escapeHtml(t('settings.encryption.hint'))}</p>
     </div>
-    <div class="settings-section" id="settings-update">
-      <h3>${escapeHtml(t('settings.section.update'))}</h3>
-      <p class="settings-hint">${escapeHtml(t('settings.update.hint'))}</p>
-      <div class="proxy-grid">
-        <label class="proxy-field"><span>${escapeHtml(t('settings.update.manifest'))}</span><input id="setting-update-manifest" placeholder="https://releases.example/tele-drive-update.json" autocomplete="off" spellcheck="false" /></label>
-        <label class="proxy-field"><span>${escapeHtml(t('settings.update.publicKey'))}</span><input id="setting-update-public-key" placeholder="release-public-key.json" autocomplete="off" spellcheck="false" /></label>
-      </div>
-      <div class="settings-inline">
-        <button class="setting-button" type="button" data-settings-action="update-save">${escapeHtml(t('settings.update.save'))}<span>${escapeHtml(t('settings.update.saveSub'))}</span></button>
-        <button class="setting-button" type="button" data-settings-action="update-check">${escapeHtml(t('settings.update.check'))}<span>${escapeHtml(t('settings.update.checkSub'))}</span></button>
-        <button class="setting-button" type="button" data-settings-action="update-fetch">${escapeHtml(t('settings.update.fetch'))}<span>${escapeHtml(t('settings.update.fetchSub'))}</span></button>
-        <button class="setting-button" type="button" data-settings-action="update-install">${escapeHtml(t('settings.update.install'))}<span>${escapeHtml(t('settings.update.installSub'))}</span></button>
-      </div>
-      <p class="settings-hint" data-update-result></p>
-    </div>
-    <div class="settings-section">
+    <div class="settings-section" id="settings-diagnostics">
       <h3>${escapeHtml(t('settings.section.diagnostics'))}</h3>
       <p class="settings-hint">${escapeHtml(t('settings.diagnostics.hint'))}</p>
       <div class="settings-inline">
@@ -3051,16 +2875,7 @@ function render() {
       void exportDiagnosticsFlow()
     } else if (action === 'logs-view') {
       settings.close()
-      void openActivityLogDialog()
-    } else if (action === 'update-save') {
-      void saveUpdateSource()
-    } else if (action === 'update-check') {
-      void checkUpdate(false)
-    } else if (action === 'update-fetch') {
-      void fetchUpdate()
-    } else if (action === 'update-install') {
-      confirmUpdateInstall()
-    } else if (action === 'vault-unlock') {
+      void openActivityLogDialog()    } else if (action === 'vault-unlock') {
       void vaultUnlock()
     } else if (action === 'vault-enable') {
       vaultCreateEnable()
@@ -4681,7 +4496,6 @@ async function boot() {
   bindTauriEvents()
   await refreshAll()
   startPolling()
-  if (uiSettings.update_manifest && uiSettings.update_public_key) void checkUpdate(true)
 }
 
 void boot()

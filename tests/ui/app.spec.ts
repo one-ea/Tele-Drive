@@ -16,7 +16,6 @@ async function mockTauri(page: Page, options: { remote?: boolean; winfspInstalle
       convertCalls: [],
       callbacks: new Map(),
       nextCallback: 1,
-      updateFetchReport: null,
       winfspInstalled: runtime.winfspInstalled,
       vcRuntimeInstalled: runtime.vcRuntimeInstalled,
       dependencyFailure: false,
@@ -51,8 +50,6 @@ async function mockTauri(page: Page, options: { remote?: boolean; winfspInstalle
               close_to_tray: true,
               mountpoint: 'T:',
               tdlib_path: '',
-              update_manifest: '',
-              update_public_key: '',
               auto_start: false,
               auto_mount: false,
             }
@@ -126,16 +123,6 @@ async function mockTauri(page: Page, options: { remote?: boolean; winfspInstalle
           case 'vault_lock':
             state.vault.unlocked = false
             return { ...state.vault }
-          case 'update_fetch': {
-            if (!args || !args.manifest || !args.publicKey) throw new Error('release_source_missing')
-            return state.updateFetchReport ?? {
-              status: 'downloaded',
-              version: '0.2.0',
-              resumed_from: 1024,
-              downloaded_bytes: 2048,
-              size: 3072,
-            }
-          }
           case 'dependency_status':
             if (state.dependencyFailure) throw new Error('unavailable')
             return {
@@ -260,46 +247,11 @@ test('settings navigation and search shortcut work', async ({ page }) => {
   await page.keyboard.press('Control+K')
   await expect(page.locator('#file-search')).toBeFocused()
   await page.locator('a[href="#settings"]').click()
-  const updateNav = page.locator('[data-settings-jump="settings-update"]')
-  await updateNav.click()
-  await expect(updateNav).toHaveClass(/is-active/)
-  await expect(page.locator('#settings-update')).toBeVisible()
-  await expect(page.locator('#settings-update')).toContainText('更新')
-})
-
-test('update settings exposes resumable download and reports resumed bytes', async ({ page }) => {
-  await mockTauri(page)
-  await page.goto('/')
-  await page.locator('a[href="#settings"]').click()
-  const manifest = page.locator('#setting-update-manifest')
-  const publicKey = page.locator('#setting-update-public-key')
-  await manifest.fill('https://updates.example.test/tele-drive-update.json')
-  await publicKey.fill('C:\\mockdata\\release-public-key.json')
-  const fetchButton = page.locator('[data-settings-action="update-fetch"]')
-  await expect(fetchButton).toBeVisible()
-  await expect(fetchButton).toContainText('支持续传')
-  await fetchButton.click()
-  const result = page.locator('[data-update-result]')
-  await expect(result).toContainText('续传完成并校验')
-  await expect(result).toContainText('0.2.0')
-  const calls = await page.evaluate(() => window.__testState.calls)
-  const fetchCall = calls.find((call: { cmd: string }) => call.cmd === 'update_fetch')
-  expect(fetchCall?.args).toMatchObject({
-    manifest: 'https://updates.example.test/tele-drive-update.json',
-    publicKey: 'C:\\mockdata\\release-public-key.json',
-  })
-
-  await page.evaluate(() => {
-    window.__testState.updateFetchReport = {
-      status: 'already_present',
-      version: '0.2.0',
-      resumed_from: 0,
-      downloaded_bytes: 0,
-      size: 3072,
-    }
-  })
-  await fetchButton.click()
-  await expect(result).toContainText('无需重复下载')
+  const dependencyNav = page.locator('[data-settings-jump="settings-dependencies"]')
+  await dependencyNav.click()
+  await expect(dependencyNav).toHaveClass(/is-active/)
+  await expect(page.locator('#settings-dependencies')).toBeVisible()
+  await expect(page.locator('#settings-dependencies')).toContainText('Visual C++')
 })
 
 test('video preview retries once after a transient media error before showing failure', async ({ page }) => {
