@@ -6,7 +6,7 @@
 <p align="center"><strong>把 Telegram 文件整理成 Windows 桌面文件空间。</strong></p>
 
 <p align="center">
-  <img alt="版本 0.1.18" src="https://img.shields.io/badge/version-0.1.18-214e81?style=flat-square" />
+  <img alt="版本 0.1.19" src="https://img.shields.io/badge/version-0.1.19-214e81?style=flat-square" />
   <img alt="Windows 10/11 x64" src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078d7?style=flat-square" />
   <a href="https://github.com/one-ea/Tele-Drive/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/one-ea/Tele-Drive/actions/workflows/ci.yml/badge.svg?branch=main" /></a>
   <a href="LICENSE"><img alt="GPL-3.0-only" src="https://img.shields.io/badge/license-GPL--3.0--only-436953?style=flat-square" /></a>
@@ -45,9 +45,7 @@
 
 ## 发布状态
 
-当前公开源码快照为 **0.1.18**。GitHub Releases 目前只提供源码包，**没有公开安装包或可执行文件**。需要本地安装包时，请按 Wiki 的[源码构建指南](https://github.com/one-ea/Tele-Drive/wiki/Build-from-Source)自行构建。
-
-公开发布二进制前仍需完成最终依赖许可核对和受信任的 Windows 代码签名。本地自签 Authenticode 仅适合在明确导入并信任该证书的电脑上测试，其他电脑不会自动信任。
+当前开发版本为 **0.1.19 Beta**。请以 [GitHub Releases](https://github.com/one-ea/Tele-Drive/releases) 中实际列出的附件为准。桌面端不再自动检查更新。测试版本请使用独立数据并备份重要文件。自签版本可能显示未知发布者，请勿将测试证书导入受信任根证书库。
 
 ## 运行要求
 
@@ -64,7 +62,7 @@
 3. 上传敏感内容前先启用加密存储，并单独保管恢复材料。
 4. 需要盘符时再安装 WinFsp；上传本地暂存文件前卸载盘符。
 
-当前没有公开二进制下载。要构建桌面版，请从 Wiki 的[源码构建指南](https://github.com/one-ea/Tele-Drive/wiki/Build-from-Source)开始；命令、依赖和打包说明见[开发参考](https://github.com/one-ea/Tele-Drive/wiki/Development)。
+要构建桌面版，请从 Wiki 的[源码构建指南](https://github.com/one-ea/Tele-Drive/wiki/Build-from-Source)开始；命令、依赖和打包说明见[开发参考](https://github.com/one-ea/Tele-Drive/wiki/Development)。
 
 ## 项目文档
 

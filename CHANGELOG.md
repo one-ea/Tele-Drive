@@ -2,6 +2,11 @@
 
 以下为本地版本里程碑，公开下载以实际发布的附件为准。 / These milestones describe local builds. Only published release assets are public downloads.
 
+## 0.1.19 Beta — 2026-12-22
+
+- 默认窗口缩小至 1024 × 620 并居中，小窗口可展开传输队列。 / The app opens centered at 1024 × 620 with an expandable transfer queue in compact windows.
+- 增加界面动效，移除桌面内置更新入口。 / Added interface animations and removed the desktop updater. Check GitHub Releases for new versions.
+
 ## 0.1.18 — 2026-12-22
 
 - 安装器不再弹出 VC++ 运行库提醒。启动后，窗口顶部会列出缺少的组件和对应功能；在“设置 → 运行组件”中可重新检查或打开官方下载页。 / Setup no longer prompts for the VC++ runtime. A startup banner explains which features need missing components. Use Settings → Dependencies to check again or open official download pages.
