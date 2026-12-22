@@ -2799,6 +2799,16 @@ dialog[open]::backdrop {
     display: none;
   }
 
+  .transfer-drawer.is-expanded:not(.is-hidden) {
+    display: block;
+    position: fixed;
+    inset-block: calc(var(--topbar-height) + 5px) 5px;
+    inset-inline-end: 5px;
+    inline-size: min(var(--workspace-drawer-width), calc(100vw - 10px));
+    z-index: 40;
+    box-shadow: var(--shadow-dialog);
+  }
+
   .main-content {
     padding-inline: 16px;
   }

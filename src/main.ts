@@ -3190,11 +3190,16 @@ function bindInteractions() {
   })
   document.querySelector<HTMLAnchorElement>('a[href="#transfers"]')?.addEventListener('click', (event) => {
     event.preventDefault()
-    document.querySelector<HTMLElement>('.transfer-drawer')?.classList.remove('is-hidden')
+    const drawer = document.querySelector<HTMLElement>('.transfer-drawer')
+    drawer?.classList.remove('is-hidden')
+    drawer?.classList.add('is-expanded')
     document.querySelector<HTMLElement>('#transfer-heading')?.focus()
   })
   document.querySelector<HTMLButtonElement>('#close-transfers')?.addEventListener('click', () => {
-    document.querySelector<HTMLElement>('.transfer-drawer')?.classList.add('is-hidden')
+    const drawer = document.querySelector<HTMLElement>('.transfer-drawer')
+    drawer?.classList.remove('is-expanded')
+    drawer?.classList.add('is-hidden')
+    document.querySelector<HTMLAnchorElement>('a[href="#transfers"]')?.focus()
     showNotice(t('notice.panelHidden'))
   })
   document.querySelector<HTMLAnchorElement>('a[href="#recent"]')?.addEventListener('click', (event) => {

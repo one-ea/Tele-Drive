@@ -12,10 +12,12 @@
   "app": {
     "windows": [{
       "title": "Tele-Drive · Documents",
-      "width": 1440,
-      "height": 900,
-      "minWidth": 960,
-      "minHeight": 640,
+      "center": true,
+      "maximized": false,
+      "width": 1024,
+      "height": 620,
+      "minWidth": 820,
+      "minHeight": 480,
       "resizable": true,
       "fullscreen": false
     }],

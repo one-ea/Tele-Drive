@@ -342,3 +342,18 @@ test('failed dependency checks show unknown status and allow a retry', async ({ 
   await page.keyboard.press('Escape')
   await expect(page.locator('[data-dependency-banner]')).toBeHidden()
 })
+
+test('compact windows can open, close and reopen the transfer queue', async ({ page }) => {
+  await mockTauri(page)
+  await page.goto('/')
+  const transfers = page.locator('a[href="#transfers"]')
+  const drawer = page.locator('.transfer-drawer')
+  for (const [width, height] of [[1024, 620], [820, 480]]) {
+    await page.setViewportSize({ width, height })
+    await transfers.click()
+    await expect(drawer).toBeInViewport()
+    await page.locator('#close-transfers').click()
+    await expect(drawer).toBeHidden()
+    await expect(transfers).toBeFocused()
+  }
+})
