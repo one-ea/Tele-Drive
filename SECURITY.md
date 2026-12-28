@@ -64,4 +64,4 @@ There is currently no bug bounty or fixed SLA, but valid reports are reviewed an
 
 ## 更新与数据 · Updates and data
 
-独立核对更新公钥。恢复包只记录远端引用；重要内容应有独立备份。 / Verify the update signing key through a separate trusted channel. Recovery metadata depends on remote access; maintain an independent content backup.
+独立核对更新公钥。恢复包只记录远端引用；重要内容应有独立备份。Windows 二进制签名范围、审批流程与验证方法见[代码签名策略](docs/CODE-SIGNING-POLICY.md)。 / Verify the update signing key through a separate trusted channel. Recovery metadata depends on remote access; maintain an independent content backup. See the [code signing policy](docs/CODE-SIGNING-POLICY.md) for Windows signing scope, approval and verification.

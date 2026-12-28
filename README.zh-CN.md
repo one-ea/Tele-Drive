@@ -45,7 +45,7 @@
 
 ## 发布状态
 
-当前开发版本为 **0.1.19 Beta**。请以 [GitHub Releases](https://github.com/one-ea/Tele-Drive/releases) 中实际列出的附件为准。桌面端不再自动检查更新。测试版本请使用独立数据并备份重要文件。自签版本可能显示未知发布者，请勿将测试证书导入受信任根证书库。
+当前开发版本为 **0.1.19 Beta**。请以 [GitHub Releases](https://github.com/one-ea/Tele-Drive/releases) 中实际列出的附件为准。桌面端不再自动检查更新。测试版本请使用独立数据并备份重要文件。自签版本可能显示未知发布者，请勿将测试证书导入受信任根证书库。Windows 发布二进制通过 [SignPath Foundation](https://signpath.org/) 开源代码签名计划进行代码签名（申请中，详见[代码签名策略](docs/CODE-SIGNING-POLICY.md)）。
 
 ## 运行要求
 
@@ -53,7 +53,7 @@
 - 需要自行准备 Telegram `api_id` / `api_hash` 和可登录的 Telegram 账号
 - 只有使用盘符挂载时才需要从 <https://winfsp.dev/> 单独安装 WinFsp
 
-本项目不随包分发 VC++ 运行库或 WinFsp。缺少依赖时的处理方式见 [Wiki 常见问题](https://github.com/one-ea/Tele-Drive/wiki/FAQ)。启用加密、同步删除或挂载前，请阅读 [风险提示](https://github.com/one-ea/Tele-Drive/wiki/Risk-Warnings)。
+本项目不随包分发 VC++ 运行库或 WinFsp。WinFsp - Windows File System Proxy，Copyright (C) Bill Zissimopoulos（<https://github.com/winfsp/winfsp>），采用 GPLv3 及 WinFsp FLOSS 例外许可。缺少依赖时的处理方式见 [Wiki 常见问题](https://github.com/one-ea/Tele-Drive/wiki/FAQ)。启用加密、同步删除或挂载前，请阅读 [风险提示](https://github.com/one-ea/Tele-Drive/wiki/Risk-Warnings)。
 
 ## 快速开始
 
@@ -78,4 +78,4 @@
 - 提交改动前请阅读[贡献指南](CONTRIBUTING.md)。
 - 安全问题请使用 [GitHub 私密安全报告](https://github.com/one-ea/Tele-Drive/security/advisories/new)。
 
-Tele-Drive 与 Telegram 及同名相近的 Tele2Drive 项目相互独立。第三方组件沿用各自许可，详见[第三方声明](docs/THIRD-PARTY-NOTICES.md)。
+Tele-Drive 与 Telegram 及同名相近的 Tele2Drive 项目相互独立。第三方组件沿用各自许可。发布包随附 `LICENSE` 与完整的[第三方声明](docs/THIRD-PARTY-NOTICES.md)，覆盖随包原生 DLL、Rust crate、前端包及 winfsp-rs（LGPL-3.0-only）静态链接组件；独立 CLI 下载同时附带 `licenses/` 目录与 `-cli-with-licenses.zip` 配套压缩包。

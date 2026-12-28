@@ -45,7 +45,7 @@ The project combines a Rust core, a Tauri 2 desktop shell and a TypeScript inter
 
 ## Release status
 
-The current development version is **0.1.19 Beta**. Check [GitHub Releases](https://github.com/one-ea/Tele-Drive/releases) for available downloads and updates. The desktop app no longer checks for updates. Use isolated test data and keep independent backups. Self-signed builds may show an unknown publisher warning. Do not install a test certificate as a trusted root.
+The current development version is **0.1.19 Beta**. Check [GitHub Releases](https://github.com/one-ea/Tele-Drive/releases) for available downloads and updates. The desktop app no longer checks for updates. Use isolated test data and keep independent backups. Self-signed builds may show an unknown publisher warning. Do not install a test certificate as a trusted root. Windows release binaries are code signed through the [SignPath Foundation](https://signpath.org/) open source code signing program (application in progress; see the [code signing policy](docs/CODE-SIGNING-POLICY.md)).
 
 ## Requirements
 
@@ -53,7 +53,7 @@ The current development version is **0.1.19 Beta**. Check [GitHub Releases](http
 - Telegram `api_id` / `api_hash` and a Telegram account you control
 - WinFsp installed separately from <https://winfsp.dev/> only when using drive-letter mounting
 
-Tele-Drive does not bundle the Visual C++ runtime or WinFsp. See [FAQ](https://github.com/one-ea/Tele-Drive/wiki/FAQ) for missing-runtime and storage questions. Read [Risk warnings](https://github.com/one-ea/Tele-Drive/wiki/Risk-Warnings) before enabling encryption, sync deletion or mounting.
+Tele-Drive does not bundle the Visual C++ runtime or WinFsp. WinFsp is Copyright (C) Bill Zissimopoulos (<https://github.com/winfsp/winfsp>), licensed under GPLv3 with the WinFsp FLOSS exception. See [FAQ](https://github.com/one-ea/Tele-Drive/wiki/FAQ) for missing-runtime and storage questions. Read [Risk warnings](https://github.com/one-ea/Tele-Drive/wiki/Risk-Warnings) before enabling encryption, sync deletion or mounting.
 
 ## Quick start
 
@@ -78,4 +78,4 @@ For a local desktop build, follow [Build from source](https://github.com/one-ea/
 - Read [Contributing](CONTRIBUTING.md) before sending changes.
 - Report security issues privately using [GitHub Security Advisories](https://github.com/one-ea/Tele-Drive/security/advisories/new).
 
-Tele-Drive is independent of Telegram and the similarly named Tele2Drive project. Third-party components remain under their own licenses; see [third-party notices](docs/THIRD-PARTY-NOTICES.md).
+Tele-Drive is independent of Telegram and the similarly named Tele2Drive project. Third-party components remain under their own licenses. Release packages bundle `LICENSE` and the full [third-party notices](docs/THIRD-PARTY-NOTICES.md), covering bundled native DLLs, Rust crates, frontend packages and the winfsp-rs LGPL-3.0-only static-linked bindings; standalone CLI downloads include a `licenses/` folder and a `-cli-with-licenses.zip` companion archive.
