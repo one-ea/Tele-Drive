@@ -9,6 +9,7 @@
 pub mod backup;
 mod blob;
 pub mod cache;
+mod catalogue;
 pub mod crypto;
 mod directories;
 mod error;
@@ -28,6 +29,9 @@ mod sync;
 mod timestamps;
 mod trash;
 pub use cache::CacheReport;
+pub use catalogue::{
+    CatalogueItem, CatalogueItemKind, CatalogueOverview, DirectoryPage, FileSearchResult,
+};
 pub use imports::{
     ImportCandidate, ImportSourceKind, ImportStatus, ImportStatusUpdate, ImportSummary,
     ImportedFile,
@@ -251,32 +255,34 @@ impl Engine {
 
     /// Fetch a persisted transfer, including durable chunk progress.
     pub fn task(&self, id: i64) -> Result<Task> {
-        let raw = self.connection.query_row(
-            "SELECT id,path,size,sha256,chunk_size,state,last_error,(SELECT count(*) FROM chunks WHERE task_id=tasks.id) FROM tasks WHERE id=?1",
-            [id],
-            |row| Ok((row.get(0)?, row.get(1)?, read_u64(row, 2)?, row.get(3)?, row.get(4)?, row.get::<_, String>(5)?, row.get(6)?, read_u64(row, 7)?)),
-        ).optional()?.ok_or_else(|| Error::NotFound(format!("task {id}")))?;
-        Ok(Task {
-            id: raw.0,
-            path: raw.1,
-            size: raw.2,
-            sha256: raw.3,
-            chunk_size: raw.4,
-            state: TaskState::parse(&raw.5)?,
-            last_error: raw.6,
-            completed_chunks: raw.7,
-        })
+        let sql = format!("{TASK_SELECT} WHERE t.id=?1");
+        self.connection
+            .query_row(&sql, [id], task_row)
+            .optional()?
+            .ok_or_else(|| Error::NotFound(format!("task {id}")))
     }
 
     /// List tasks in creation order.
+    ///
+    /// The complete transfer list is read in one statement: task columns are
+    /// selected directly and chunk counts are grouped once in a derived table,
+    /// avoiding one query per task.
     pub fn tasks(&self) -> Result<Vec<Task>> {
-        let mut statement = self
-            .connection
-            .prepare("SELECT id FROM tasks ORDER BY id")?;
-        let ids = statement
-            .query_map([], |row| row.get(0))?
-            .collect::<std::result::Result<Vec<i64>, _>>()?;
-        ids.into_iter().map(|id| self.task(id)).collect()
+        self.task_list(None)
+    }
+
+    fn task_list(&self, limit: Option<usize>) -> Result<Vec<Task>> {
+        let sql = if limit.is_some() {
+            format!("{TASK_SELECT} ORDER BY t.id LIMIT ?1")
+        } else {
+            format!("{TASK_SELECT} ORDER BY t.id")
+        };
+        let mut statement = self.connection.prepare(&sql)?;
+        let rows = match limit {
+            Some(limit) => statement.query_map([limit as i64], task_row)?,
+            None => statement.query_map([], task_row)?,
+        };
+        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
     /// Process a task, optionally pausing after this many newly recorded chunks.
@@ -706,6 +712,30 @@ impl Engine {
         }
         Ok(())
     }
+}
+
+/// Shared SELECT list for [`Task`] rows; the final column is the grouped chunk count.
+const TASK_SELECT: &str = "SELECT t.id,t.path,t.size,t.sha256,t.chunk_size,t.state,t.last_error,coalesce(c.completed_chunks,0) FROM tasks t LEFT JOIN (SELECT task_id,count(*) AS completed_chunks FROM chunks GROUP BY task_id) c ON c.task_id=t.id";
+
+fn task_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Task> {
+    let state: String = row.get(5)?;
+    let state = TaskState::parse(&state).map_err(|_| {
+        rusqlite::Error::FromSqlConversionFailure(
+            5,
+            rusqlite::types::Type::Text,
+            Box::new(Error::Integrity("unknown task state".into())),
+        )
+    })?;
+    Ok(Task {
+        id: row.get(0)?,
+        path: row.get(1)?,
+        size: read_u64(row, 2)?,
+        sha256: row.get(3)?,
+        chunk_size: row.get(4)?,
+        state,
+        completed_chunks: read_u64(row, 7)?,
+        last_error: row.get(6)?,
+    })
 }
 
 fn file_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<FileEntry> {

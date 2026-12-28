@@ -109,8 +109,13 @@ const zh = {
   'table.stagedFailed': '上传失败',
 
   'summary.local': '{count} 个项目 · {completed} 个已完成本地任务',
+  'summary.localSearch': '找到 {total} 个匹配文件 · 当前显示 {shown} 个',
   'summary.remote': '{count} 个项目 · 远端索引',
   'summary.preview': '浏览器预览 · 未连接本地仓库',
+
+  'pagination.prev': '上一页',
+  'pagination.next': '下一页',
+  'pagination.range': '第 {start}–{end} 项，共 {total} 项',
 
   'notice.localLoaded': '已读取本地目录：{files} 个文件，{dirs} 个目录，{tasks} 个任务',
   'notice.localEmpty': '本地目录为空',
@@ -218,6 +223,7 @@ const zh = {
   'notice.importOpenFailed': '已在资源管理器中定位失败：{error}',
   'notice.syncActionFailed': '同步操作失败：{error}',
   'notice.sortApplied': '已按名称排序（仅影响当前视图）',
+  'notice.sortBackendOrder': '本地分页已按文件夹优先、名称顺序排列',
   'notice.panelHidden': '传输面板已收起',
   'notice.recentUnavailable': '最近使用需要远端访问记录，暂未提供',
   'notice.sharedHint': '共享空间用于核对第二管理员权限，请在设置中查看',
@@ -1036,8 +1042,13 @@ const en: Record<Key, string> = {
   'table.stagedFailed': 'Upload failed',
 
   'summary.local': '{count} items · {completed} completed local tasks',
+  'summary.localSearch': '{total} matching files · showing {shown}',
   'summary.remote': '{count} items · remote index',
   'summary.preview': 'Browser preview · local repository not connected',
+
+  'pagination.prev': 'Previous',
+  'pagination.next': 'Next',
+  'pagination.range': '{start}–{end} of {total}',
 
   'notice.localLoaded': 'Loaded local catalogue: {files} files, {dirs} folders, {tasks} tasks',
   'notice.localEmpty': 'Local catalogue is empty',
@@ -1145,6 +1156,7 @@ const en: Record<Key, string> = {
   'notice.importOpenFailed': 'Unable to reveal the file in Explorer: {error}',
   'notice.syncActionFailed': 'Sync action failed: {error}',
   'notice.sortApplied': 'Sorted by name (current view only)',
+  'notice.sortBackendOrder': 'Local pages are ordered with folders first, then by name',
   'notice.panelHidden': 'Transfer panel hidden',
   'notice.recentUnavailable': 'Recent activity needs remote access history, which is not available yet',
   'notice.sharedHint': 'Shared spaces shows second-administrator checks; see Settings',

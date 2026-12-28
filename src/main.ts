@@ -199,6 +199,10 @@ type SyncDiffEntry = {
 }
 
 type LocalTask = { id: number; path: string; size: number; state: string; completed_chunks: number; last_error?: string | null }
+type LocalCatalogueItem = { name: string; path: string; kind: 'folder' | 'file'; size?: number; staging_state?: string }
+type LocalDirectoryPage = { path: string; offset: number; limit: number; total: number; items: LocalCatalogueItem[] }
+type LocalSearchResults = { query: string; limit: number; total: number; items: LocalCatalogueItem[] }
+type LocalOverview = { directories: number; files: number; staging: number; tasks: number; completed_tasks: number; task_items: LocalTask[] }
 
 type RemoteSpace = { space_id: string; account_id: number; chat_id: number; directory_count: number }
 type DirectoryBinding = { space_id: string; directory_id: string; name: string; logical_path: string; chat_id: number; topic_id: number; account_id: number }
@@ -316,15 +320,25 @@ let dependencyNoticeDismissed = false
 let dependencyNoticeSignature = ''
 
 let localTasks: LocalTask[] = []
+let localTaskTotal = 0
+let localTaskCompleted = 0
 let jobs: RemoteJob[] = []
 let desktopStatus: DesktopStatus = {}
 let remoteSpaces: RemoteSpace[] = []
 let remoteBindings: DirectoryBinding[] = []
 let remoteVersions: RemoteVersion[] = []
 let activeSpaceId: string | undefined
-// Local rows and remote rows are kept apart so switching spaces never destroys
-// the local catalogue loaded from SQLite.
-let localRows: FileRow[] = []
+// Local browsing is backed by SQLite pages instead of a full in-memory copy of
+// the catalogue: localDirectory holds only the rendered window of the current
+// directory, and localSearch holds the current global local filename search.
+const LOCAL_PAGE_SIZE = 100
+const LOCAL_SEARCH_LIMIT = 50
+let localDirectory: { path: string; offset: number; total: number; items: FileRow[] } = { path: '/', offset: 0, total: 0, items: [] }
+let localSearch: { query: string; total: number; items: FileRow[] } = { query: '', total: 0, items: [] }
+let currentLocalView: 'directory' | 'search' = 'directory'
+let localViewToken = 0
+let localSearchTimer: number | undefined
+// Remote rows stay in memory so remote space browsing is unchanged.
 let remoteRows: FileRow[] = []
 let currentPath = '/'
 let previousJobStates = new Map<string, string>()
@@ -451,70 +465,148 @@ async function persistUiSettings(): Promise<boolean> {
 // Data loading
 // ---------------------------------------------------------------------------
 
-async function loadLocalCatalogue(quiet = false) {
-  if (!invoke) {
-    localRows = []
-    applyDirectoryFilter()
-    setText('[data-page-summary]', t('summary.preview'))
-    return
-  }
-  const dataDir = await repositoryRoot()
-  try {
-    const local = await invoke<{ directories: Array<{ path: string }>; files: Array<{ path: string; size: number }>; tasks: LocalTask[]; staging?: StagedEntry[] }>('local_catalogue', { dataDir })
-    localTasks = local.tasks
-    const staging = local.staging ?? []
-    if (local.files.length === 0 && local.directories.length === 0 && staging.length === 0) {
-      localRows = []
-      if (activeSpaceId) updateRows()
-      else {
-        visibleRows = []
-        updateRows()
-      }
-      if (!quiet) showNotice(t('notice.localEmpty'))
-      return
-    }
-    const rows = new Map<string, FileRow>()
-    for (const directory of local.directories) {
-      rows.set(directory.path.toLowerCase(), { name: fileName(directory.path), path: directory.path, kind: 'folder', modified: t('table.localDir'), size: t('table.sizeUnknown'), status: 'synced' })
-    }
-    for (const file of local.files) {
-      rows.set(file.path.toLowerCase(), { name: fileName(file.path), path: file.path, kind: file.path.toLowerCase().endsWith('.mp4') ? 'video' : 'file', modified: t('table.localFile'), size: formatBytes(file.size), status: 'synced' })
-    }
-    for (const entry of staging) {
-      const status = entry.state === 'failed' ? 'failed' : entry.state === 'uploaded' ? 'synced' : 'pending'
-      rows.set(entry.path.toLowerCase(), {
-        name: fileName(entry.path),
-        path: entry.path,
-        kind: entry.path.toLowerCase().endsWith('.mp4') ? 'video' : 'file',
-        modified: stagedLabel(entry.state),
-        size: formatBytes(entry.size),
-        status,
-        stagingState: entry.state,
-      })
-    }
-    localRows = [...rows.values()]
-    if (activeSpaceId) updateRows()
-    else applyDirectoryFilter()
-    if (!quiet) showNotice(t('notice.localLoaded', { files: local.files.length, dirs: local.directories.length, tasks: local.tasks.length }))
-  } catch (error) {
-    if (!quiet) showNotice(t('notice.localError', { error: friendlyError(error) }))
-  }
-}
-
 function stagedLabel(state: string) {
   const key = `table.staged${state.charAt(0).toUpperCase()}${state.slice(1)}` as Parameters<typeof t>[0]
   const label = t(key)
   return label === key ? state : label
 }
 
+function localDirectoryRow(item: LocalCatalogueItem): FileRow {
+  if (item.kind === 'folder') {
+    return {
+      name: item.name,
+      path: item.path,
+      kind: 'folder',
+      modified: t('table.localDir'),
+      size: t('table.sizeUnknown'),
+      status: 'synced',
+    }
+  }
+  const kind = item.path.toLowerCase().endsWith('.mp4') ? 'video' : 'file'
+  const size = formatBytes(item.size ?? 0)
+  if (item.staging_state) {
+    const state = item.staging_state
+    const status = state === 'failed' ? 'failed' : state === 'uploaded' ? 'synced' : 'pending'
+    return {
+      name: item.name,
+      path: item.path,
+      kind,
+      modified: stagedLabel(state),
+      size,
+      status,
+      stagingState: state,
+    }
+  }
+  return { name: item.name, path: item.path, kind, modified: t('table.localFile'), size, status: 'synced' }
+}
+
+function resetLocalView(path: string) {
+  localDirectory = { path, offset: 0, total: 0, items: [] }
+  localSearch = { query: '', total: 0, items: [] }
+  currentLocalView = 'directory'
+  visibleRows = []
+}
+
+async function loadLocalDirectory(path: string, offset = 0, render = true) {
+  if (!invoke) return false
+  const token = ++localViewToken
+  try {
+    const page = await invoke<LocalDirectoryPage>('local_directory_page', {
+      dataDir: await repositoryRoot(),
+      path,
+      offset,
+      limit: LOCAL_PAGE_SIZE,
+    })
+    if (token !== localViewToken) return false
+    localDirectory = {
+      path: page.path || path,
+      offset: page.offset,
+      total: page.total,
+      items: (page.items ?? []).map(localDirectoryRow),
+    }
+    if (render && !activeSpaceId) {
+      currentLocalView = 'directory'
+      visibleRows = localDirectory.items
+      updateRows()
+    }
+    return true
+  } catch (error) {
+    if (token === localViewToken) showNotice(t('notice.localError', { error: friendlyError(error) }))
+    return false
+  }
+}
+
+// Local filename search is global across the local catalogue (top
+// LOCAL_SEARCH_LIMIT matches by basename), matching the Wiki top-50 search
+// metric instead of filtering only the currently rendered directory rows.
+// Remote space views keep their existing DOM filtering behaviour.
+async function loadLocalSearch(query: string, render = true) {
+  if (!invoke) return false
+  const token = ++localViewToken
+  try {
+    const result = await invoke<LocalSearchResults>('local_search_files', {
+      dataDir: await repositoryRoot(),
+      query,
+      limit: LOCAL_SEARCH_LIMIT,
+    })
+    if (token !== localViewToken) return false
+    localSearch = {
+      query: result.query || query,
+      total: result.total,
+      items: (result.items ?? []).map(localDirectoryRow),
+    }
+    if (render && !activeSpaceId) {
+      currentLocalView = 'search'
+      visibleRows = localSearch.items
+      updateRows()
+    }
+    return true
+  } catch (error) {
+    if (token === localViewToken) showNotice(t('notice.localError', { error: friendlyError(error) }))
+    return false
+  }
+}
+
+async function loadLocalCatalogue(quiet = false) {
+  if (!invoke) {
+    localTasks = []
+    localTaskTotal = 0
+    localTaskCompleted = 0
+    resetLocalView(currentPath)
+    applyDirectoryFilter()
+    return
+  }
+  try {
+    const dataDir = await repositoryRoot()
+    const overview = await invoke<LocalOverview>('local_overview', { dataDir, taskLimit: 6 })
+    localTasks = overview.task_items ?? []
+    localTaskTotal = overview.tasks ?? 0
+    localTaskCompleted = overview.completed_tasks ?? 0
+    const searchInput = document.querySelector<HTMLInputElement>('#file-search')?.value.trim() ?? ''
+    if (!activeSpaceId) {
+      if (searchInput) await loadLocalSearch(searchInput)
+      else await loadLocalDirectory(currentPath, 0)
+    } else {
+      updateRows()
+    }
+    if (!quiet) {
+      if ((overview.files ?? 0) === 0 && (overview.directories ?? 0) === 0 && (overview.staging ?? 0) === 0) {
+        showNotice(t('notice.localEmpty'))
+      } else {
+        showNotice(t('notice.localLoaded', { files: overview.files, dirs: overview.directories, tasks: overview.tasks }))
+      }
+    }
+  } catch (error) {
+    if (!quiet) showNotice(t('notice.localError', { error: friendlyError(error) }))
+  }
+}
+
+// Remote space rows are still derived in memory from remote_catalogue.
 function childrenOf(path: string) {
-  const source = activeSpaceId ? remoteRows : localRows
-  const intermediate = activeSpaceId
-    ? { modified: t('table.remoteDir'), status: 'remote' as const, remote: true }
-    : { modified: t('table.localDir'), status: 'synced' as const }
   const prefix = path === '/' ? '/' : `${path}/`
+  const intermediate = { modified: t('table.remoteDir'), status: 'remote' as const, remote: true }
   const children = new Map<string, FileRow>()
-  for (const row of source) {
+  for (const row of remoteRows) {
     if (!row.path.startsWith(prefix)) continue
     const rest = row.path.slice(prefix.length)
     if (!rest) continue
@@ -537,10 +629,29 @@ function childrenOf(path: string) {
 }
 
 function applyDirectoryFilter() {
-  visibleRows = childrenOf(currentPath)
+  if (activeSpaceId) {
+    visibleRows = childrenOf(currentPath)
+    updateViewMode()
+    updateRows()
+    renderBreadcrumb()
+    return
+  }
   updateViewMode()
-  updateRows()
   renderBreadcrumb()
+  if (!invoke) {
+    resetLocalView(currentPath)
+    updateRows()
+    return
+  }
+  const typed = document.querySelector<HTMLInputElement>('#file-search')?.value.trim() ?? ''
+  if (typed) {
+    currentLocalView = 'search'
+    void loadLocalSearch(typed)
+    return
+  }
+  resetLocalView(currentPath)
+  updateRows()
+  void loadLocalDirectory(currentPath, 0)
 }
 
 function currentBinding() {
@@ -600,6 +711,11 @@ function renderBreadcrumb() {
 
 function navigateTo(path: string) {
   currentPath = path === '' ? '/' : path
+  window.clearTimeout(localSearchTimer)
+  const search = document.querySelector<HTMLInputElement>('#file-search')
+  if (search) search.value = ''
+  localSearch = { query: '', total: 0, items: [] }
+  currentLocalView = 'directory'
   applyDirectoryFilter()
 }
 
@@ -844,12 +960,40 @@ function updateRows() {
   body.innerHTML = visibleRows.length === 0 ? emptyMarkup : renderRows()
   const summary = document.querySelector<HTMLElement>('[data-page-summary]')
   if (summary) {
-    summary.textContent = activeSpaceId
-      ? t('summary.remote', { count: visibleRows.length })
-      : t('summary.local', { count: visibleRows.length, completed: localTasks.filter((task) => task.state === 'completed').length })
+    if (activeSpaceId) {
+      summary.textContent = t('summary.remote', { count: visibleRows.length })
+    } else if (!invoke) {
+      summary.textContent = t('summary.preview')
+    } else if (currentLocalView === 'search' && localSearch.query) {
+      summary.textContent = t('summary.localSearch', { shown: visibleRows.length, total: localSearch.total })
+    } else {
+      summary.textContent = t('summary.local', { count: localDirectory.total, completed: localTaskCompleted })
+    }
   }
+  renderPager()
   updateSelection()
   updateTransfers()
+}
+
+function renderPager() {
+  const pager = document.querySelector<HTMLElement>('[data-pager]')
+  if (!pager) return
+  const localDirectoryView = invoke !== undefined && !activeSpaceId && currentLocalView === 'directory'
+  if (!localDirectoryView) {
+    pager.hidden = true
+    pager.style.display = 'none'
+    return
+  }
+  pager.hidden = false
+  pager.style.display = 'flex'
+  const total = localDirectory.total
+  const start = total === 0 ? 0 : localDirectory.offset + 1
+  const end = Math.min(localDirectory.offset + localDirectory.items.length, total)
+  setText('[data-page-status]', t('pagination.range', { start, end, total }))
+  const prev = pager.querySelector<HTMLButtonElement>('[data-page-prev]')
+  const next = pager.querySelector<HTMLButtonElement>('[data-page-next]')
+  if (prev) prev.disabled = localDirectory.offset <= 0 || total === 0
+  if (next) next.disabled = total === 0 || localDirectory.offset + localDirectory.items.length >= total
 }
 
 function updateSelection() {
@@ -861,7 +1005,7 @@ function updateSelection() {
     all.checked = checkboxes.length > 0 && selected === checkboxes.length
     all.indeterminate = selected > 0 && selected < checkboxes.length
   }
-  setText('#nav-task-count', String(localTasks.length + jobs.length))
+  setText('#nav-task-count', String(localTaskTotal + jobs.length))
 }
 
 function phaseLabel(phase: string) {
@@ -921,7 +1065,7 @@ function updateTransfers() {
   const drawer = document.querySelector<HTMLElement>('.transfer-drawer')
   const count = document.querySelector<HTMLElement>('#transfer-count')
   if (!drawer || !count) return
-  count.textContent = t('transfers.count', { local: localTasks.length, remote: jobs.length })
+  count.textContent = t('transfers.count', { local: localTaskTotal, remote: jobs.length })
   const localMarkup = localTasks.slice(0, 6).map(renderLocalTask).join('')
   const remoteMarkup = jobs.slice(0, 8).map(renderRemoteJob).join('')
   const sections: string[] = []
@@ -2471,7 +2615,6 @@ async function enqueueSelectedPaths(paths: string[], fallbackName?: string) {
   }
   if (queued > 0) showNotice(t('notice.queuedLocal', { count: queued }))
   await loadLocalCatalogue()
-  applyDirectoryFilter()
 }
 
 // ---------------------------------------------------------------------------
@@ -2543,6 +2686,7 @@ function render() {
           <section class="browser-panel" aria-labelledby="file-list-heading">
             <div class="toolbar"><div class="selection-label"><input type="checkbox" id="select-all" aria-label="${escapeHtml(t('table.selectAll'))}" /> <span id="selection-count">${escapeHtml(t('table.selected', { count: 0 }))}</span></div><div class="toolbar-actions"><button class="toolbar-button" type="button" id="sort-name">${escapeHtml(t('table.sortName'))} ${icon('chevron')}</button><button class="toolbar-icon active" type="button" aria-label="${escapeHtml(t('table.listView'))}">${icon('list')}</button><button class="toolbar-icon" type="button" aria-label="${escapeHtml(t('table.gridView'))}">${icon('grid')}</button></div></div>
             <div class="table-wrapper" tabindex="0" role="region" aria-labelledby="file-list-heading"><h2 id="file-list-heading" class="sr-only">${escapeHtml(t('table.caption'))}</h2><table><caption class="sr-only">${escapeHtml(t('table.caption'))}</caption><colgroup><col class="col-name" /><col class="col-modified" /><col class="col-size" /><col class="col-status" /><col class="col-action" /></colgroup><thead><tr><th scope="col">${escapeHtml(t('table.name'))}</th><th scope="col">${escapeHtml(t('table.modified'))}</th><th scope="col" class="numeric">${escapeHtml(t('table.size'))}</th><th scope="col">${escapeHtml(t('table.status'))}</th><th scope="col"><span class="sr-only">${escapeHtml(t('table.actions'))}</span></th></tr></thead><tbody>${renderRows()}</tbody></table></div>
+            <div class="toolbar" data-pager hidden style="display:none;border-block-start:1px solid var(--border-soft)"><span class="selection-label" data-page-status aria-live="polite"></span><div class="toolbar-actions"><button class="button secondary" type="button" data-page-prev>${escapeHtml(t('pagination.prev'))}</button><button class="button secondary" type="button" data-page-next>${escapeHtml(t('pagination.next'))}</button></div></div>
           </section>
         </main>
         <aside class="transfer-drawer" aria-labelledby="transfer-heading"><div class="drawer-heading"><div><h2 id="transfer-heading" tabindex="-1">${escapeHtml(t('transfers.title'))}</h2><p id="transfer-count">${escapeHtml(t('transfers.loading'))}</p></div><button class="icon-button" id="close-transfers" aria-label="${escapeHtml(t('transfers.close'))}">${icon('close')}</button></div><div class="transfer-body"><p class="drawer-empty">${escapeHtml(t('transfers.loading'))}</p></div></aside>
@@ -3220,10 +3364,38 @@ function bindInteractions() {
   })
   const search = document.querySelector<HTMLInputElement>('#file-search')
   search?.addEventListener('input', () => {
-    const query = search.value.trim().toLocaleLowerCase()
-    document.querySelectorAll<HTMLTableRowElement>('tbody tr').forEach((row) => {
-      row.hidden = query.length > 0 && !row.textContent?.toLocaleLowerCase().includes(query)
-    })
+    const query = search.value.trim()
+    window.clearTimeout(localSearchTimer)
+    if (!invoke || activeSpaceId) {
+      // Browser preview and remote spaces keep the original DOM row filter.
+      const lower = query.toLocaleLowerCase()
+      document.querySelectorAll<HTMLTableRowElement>('tbody tr').forEach((row) => {
+        row.hidden = lower.length > 0 && !row.textContent?.toLocaleLowerCase().includes(lower)
+      })
+      return
+    }
+    if (!query) {
+      localSearch = { query: '', total: 0, items: [] }
+      currentLocalView = 'directory'
+      const sameDirectory = localDirectory.path.toLowerCase() === currentPath.toLowerCase()
+      visibleRows = sameDirectory ? localDirectory.items : []
+      updateRows()
+      void loadLocalDirectory(currentPath, sameDirectory ? localDirectory.offset : 0)
+      return
+    }
+    localViewToken += 1
+    localSearchTimer = window.setTimeout(() => {
+      void loadLocalSearch(query)
+    }, 120)
+  })
+  document.querySelector<HTMLButtonElement>('[data-page-prev]')?.addEventListener('click', () => {
+    if (activeSpaceId || currentLocalView !== 'directory' || localDirectory.offset <= 0) return
+    void loadLocalDirectory(currentPath, Math.max(0, localDirectory.offset - LOCAL_PAGE_SIZE))
+  })
+  document.querySelector<HTMLButtonElement>('[data-page-next]')?.addEventListener('click', () => {
+    if (activeSpaceId || currentLocalView !== 'directory') return
+    if (localDirectory.offset + localDirectory.items.length >= localDirectory.total) return
+    void loadLocalDirectory(currentPath, localDirectory.offset + LOCAL_PAGE_SIZE)
   })
   if (!document.body.dataset.shortcutsBound) {
     document.body.dataset.shortcutsBound = 'true'
@@ -3268,6 +3440,12 @@ function bindInteractions() {
     }
   })
   document.querySelector<HTMLButtonElement>('#sort-name')?.addEventListener('click', () => {
+    if (invoke && !activeSpaceId) {
+      // Local pages are ordered by SQLite (folders first, then name); sorting
+      // only the current window would contradict the page boundaries.
+      showNotice(t('notice.sortBackendOrder'))
+      return
+    }
     visibleRows = [...visibleRows].sort((left, right) => left.name.localeCompare(right.name, getLocale()))
     updateRows()
     showNotice(t('notice.sortApplied'))

@@ -1,8 +1,63 @@
 import { test, expect, type Page } from '@playwright/test'
 
-async function mockTauri(page: Page, options: { remote?: boolean; winfspInstalled?: boolean; vcRuntimeInstalled?: boolean } = {}) {
+type MockLocalItem = {
+  name: string
+  path: string
+  kind: 'folder' | 'file'
+  size?: number
+  staging_state?: string
+}
+
+type MockLocalTask = { id: number; path: string; size: number; state: string; completed_chunks: number; last_error?: string | null }
+
+async function mockTauri(
+  page: Page,
+  options: {
+    remote?: boolean
+    winfspInstalled?: boolean
+    vcRuntimeInstalled?: boolean
+    localItems?: MockLocalItem[]
+    localTasks?: MockLocalTask[]
+  } = {},
+) {
   await page.addInitScript((runtime) => {
     const remote = runtime.remote
+    const localItems: MockLocalItem[] = runtime.localItems ?? []
+    const localTasks: MockLocalTask[] = runtime.localTasks ?? []
+    const localDirectoryPage = (args: { path?: string; offset?: number; limit?: number } | undefined) => {
+      const directory = (args?.path ?? '/').replace(/\/+$/, '') || '/'
+      const prefix = directory === '/' ? '/' : `${directory}/`
+      const children = new Map<string, MockLocalItem>()
+      for (const item of localItems) {
+        if (!item.path.startsWith(prefix)) continue
+        const rest = item.path.slice(prefix.length)
+        if (!rest) continue
+        const parts = rest.split('/')
+        if (parts.length > 1) {
+          const childPath = `${prefix}${parts[0]}`
+          if (!children.has(childPath)) children.set(childPath, { name: parts[0], path: childPath, kind: 'folder' })
+        } else {
+          children.set(item.path, item)
+        }
+      }
+      const sorted = [...children.values()].sort((left, right) => {
+        if (left.kind === 'folder' && right.kind !== 'folder') return -1
+        if (right.kind === 'folder' && left.kind !== 'folder') return 1
+        return left.name.localeCompare(right.name)
+      })
+      const offset = Number(args?.offset ?? 0)
+      const limit = Number(args?.limit ?? 100)
+      return { path: directory, offset, limit, total: sorted.length, items: sorted.slice(offset, offset + limit) }
+    }
+    const localSearchFiles = (args: { query?: string; limit?: number } | undefined) => {
+      const rawQuery = String(args?.query ?? '').trim()
+      const query = rawQuery.toLowerCase()
+      const limit = Number(args?.limit ?? 50)
+      const matches = localItems
+        .filter((item) => item.kind !== 'folder' && (item.path.split('/').pop() ?? '').toLowerCase().includes(query))
+        .sort((left, right) => left.path.toLowerCase().localeCompare(right.path.toLowerCase()))
+      return { query: rawQuery, limit, total: matches.length, items: matches.slice(0, limit) }
+    }
     const state = {
       vault: {
         configured: false,
@@ -56,7 +111,36 @@ async function mockTauri(page: Page, options: { remote?: boolean; winfspInstalle
           case 'save_ui_settings':
             return null
           case 'local_catalogue':
-            return { directories: [], files: [], tasks: [], staging: [] }
+            return {
+              directories: localItems.filter((item) => item.kind === 'folder').map((item) => ({ id: 1, path: item.path })),
+              files: localItems.filter((item) => item.kind !== 'folder' && !item.staging_state).map((item, index) => ({ id: index + 1, path: item.path, size: item.size ?? 0, sha256: '0'.repeat(64) })),
+              tasks: localTasks,
+              staging: localItems.filter((item) => item.staging_state).map((item, index) => ({
+                id: index + 1,
+                path: item.path,
+                size: item.size ?? 0,
+                sha256: null,
+                state: item.staging_state,
+                last_error: null,
+                uploaded_sha256: null,
+                updated_at: 0,
+              })),
+            }
+          case 'local_overview': {
+            const taskLimit = Number(args?.taskLimit ?? 6)
+            return {
+              directories: localItems.filter((item) => item.kind === 'folder').length,
+              files: localItems.filter((item) => item.kind !== 'folder' && !item.staging_state).length,
+              staging: localItems.filter((item) => item.staging_state).length,
+              tasks: localTasks.length,
+              completed_tasks: localTasks.filter((task) => task.state === 'completed').length,
+              task_items: localTasks.slice(0, taskLimit),
+            }
+          }
+          case 'local_directory_page':
+            return localDirectoryPage(args)
+          case 'local_search_files':
+            return localSearchFiles(args)
           case 'remote_catalogue':
             if (!remote) return { spaces: [], bindings: [], versions: [] }
             return {
@@ -154,7 +238,13 @@ async function mockTauri(page: Page, options: { remote?: boolean; winfspInstalle
         }
       },
     }
-  }, { remote: Boolean(options.remote), winfspInstalled: options.winfspInstalled ?? true, vcRuntimeInstalled: options.vcRuntimeInstalled ?? true })
+  }, {
+    remote: Boolean(options.remote),
+    winfspInstalled: options.winfspInstalled ?? true,
+    vcRuntimeInstalled: options.vcRuntimeInstalled ?? true,
+    localItems: options.localItems ?? [],
+    localTasks: options.localTasks ?? [],
+  })
 }
 
 test('unconfigured vault exposes passphrase, confirms risk and creates/unlocks', async ({ page }) => {
@@ -356,4 +446,66 @@ test('compact windows can open, close and reopen the transfer queue', async ({ p
     await expect(drawer).toBeHidden()
     await expect(transfers).toBeFocused()
   }
+})
+
+test('local browsing uses SQLite pages and backend search without full catalogue IPC', async ({ page }) => {
+  const items: MockLocalItem[] = [
+    { name: 'Hot', path: '/Hot', kind: 'folder' },
+    { name: 'Child', path: '/Hot/Child', kind: 'folder' },
+    { name: 'nested.txt', path: '/Hot/Child/nested.txt', kind: 'file', size: 12 },
+    { name: 'special-report.pdf', path: '/Hot/special-report.pdf', kind: 'file', size: 2048 },
+  ]
+  for (let index = 1; index <= 150; index += 1) {
+    const suffix = String(index).padStart(3, '0')
+    items.push({ name: `file-${suffix}.txt`, path: `/Hot/file-${suffix}.txt`, kind: 'file', size: index })
+  }
+  const tasks: MockLocalTask[] = [
+    { id: 1, path: '/Hot/file-001.txt', size: 1, state: 'completed', completed_chunks: 1 },
+    { id: 2, path: '/Queue/pending.bin', size: 4, state: 'queued', completed_chunks: 0 },
+  ]
+  await mockTauri(page, { localItems: items, localTasks: tasks })
+  await page.goto('/')
+
+  await expect(page.locator('tbody tr[data-path="/Hot"]')).toBeVisible()
+  await expect(page.locator('#nav-task-count')).toHaveText('2')
+  const bootCalls = await page.evaluate(() => window.__testState.calls)
+  const bootCommands = bootCalls.map((call: { cmd: string }) => call.cmd)
+  expect(bootCommands).toContain('local_overview')
+  expect(bootCommands).toContain('local_directory_page')
+  expect(bootCommands).not.toContain('local_catalogue')
+  const rootPageCall = bootCalls.find((call: { cmd: string }) => call.cmd === 'local_directory_page')
+  expect(rootPageCall?.args).toMatchObject({ path: '/', offset: 0, limit: 100 })
+  await expect(page.locator('[data-page-status]')).toContainText('第 1–1 项，共 1 项')
+
+  await page.locator('[data-open-folder="/Hot"]').click()
+  await expect(page.locator('tbody tr')).toHaveCount(100)
+  await expect(page.locator('[data-page-status]')).toContainText('第 1–100 项，共 152 项')
+  await expect(page.locator('[data-page-prev]')).toBeDisabled()
+  await page.locator('[data-page-next]').click()
+  await expect(page.locator('tbody tr')).toHaveCount(52)
+  await expect(page.locator('[data-page-status]')).toContainText('第 101–152 项，共 152 项')
+  await expect(page.locator('[data-page-next]')).toBeDisabled()
+  await page.locator('[data-page-prev]').click()
+  await expect(page.locator('tbody tr')).toHaveCount(100)
+
+  await page.locator('[data-open-folder="/Hot/Child"]').click()
+  await expect(page.locator('tbody tr[data-path="/Hot/Child/nested.txt"]')).toBeVisible()
+
+  // Local search is global across the local catalogue and runs in SQLite.
+  await page.locator('#file-search').fill('REPORT')
+  await expect.poll(async () => {
+    const calls = await page.evaluate(() => window.__testState.calls)
+    const searchCall = calls.find((call: { cmd: string }) => call.cmd === 'local_search_files')
+    return searchCall?.args
+  }).toMatchObject({ query: 'REPORT', limit: 50 })
+  await expect(page.locator('tbody tr[data-path="/Hot/special-report.pdf"]')).toBeVisible()
+  await expect(page.locator('[data-page-summary]')).toContainText('找到 1 个匹配文件')
+  await expect(page.locator('[data-page-next]')).toBeHidden()
+
+  await page.locator('#file-search').fill('')
+  await expect(page.locator('tbody tr[data-path="/Hot/Child/nested.txt"]')).toBeVisible()
+  await expect(page.locator('[data-page-status]')).toContainText('第 1–1 项，共 1 项')
+
+  const allCalls = await page.evaluate(() => window.__testState.calls.map((call: { cmd: string }) => call.cmd))
+  expect(allCalls).not.toContain('local_catalogue')
 })

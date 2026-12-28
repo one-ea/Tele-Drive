@@ -1403,24 +1403,79 @@ fn app_info() -> serde_json::Value {
     })
 }
 
+/// Complete local catalogue payload kept for backward compatibility with older
+/// callers. Returning this typed struct lets Tauri serialize it in one pass
+/// instead of building an intermediate `serde_json::Value` DOM.
+#[derive(Serialize)]
+struct LocalCataloguePayload {
+    directories: Vec<tele_drive_core::DirectoryEntry>,
+    files: Vec<tele_drive_core::FileEntry>,
+    staging: Vec<tele_drive_core::StagedFile>,
+    tasks: Vec<tele_drive_core::Task>,
+}
+
 #[tauri::command]
 fn local_catalogue(
     data_dir: Option<String>,
     app: tauri::AppHandle,
-) -> Result<serde_json::Value, String> {
+) -> Result<LocalCataloguePayload, String> {
     let root = repository_root(data_dir, &app);
     let engine = open_engine(&root)?;
-    let directories = engine.directories().map_err(|error| error.to_string())?;
-    let files = engine.files().map_err(|error| error.to_string())?;
-    let tasks = engine.tasks().map_err(|error| error.to_string())?;
-    let staging = engine.workspace().map_err(|error| error.to_string())?;
-    serde_json::to_value(serde_json::json!({
-        "directories": directories,
-        "files": files,
-        "tasks": tasks,
-        "staging": staging
-    }))
-    .map_err(|error| error.to_string())
+    Ok(LocalCataloguePayload {
+        directories: engine.directories().map_err(|error| error.to_string())?,
+        files: engine.files().map_err(|error| error.to_string())?,
+        staging: engine.workspace().map_err(|error| error.to_string())?,
+        tasks: engine.tasks().map_err(|error| error.to_string())?,
+    })
+}
+
+/// One bounded page of local directory children, queried in SQLite.
+#[tauri::command]
+fn local_directory_page(
+    data_dir: Option<String>,
+    app: tauri::AppHandle,
+    path: String,
+    offset: Option<u32>,
+    limit: Option<u32>,
+) -> Result<tele_drive_core::DirectoryPage, String> {
+    let root = repository_root(data_dir, &app);
+    let engine = open_engine(&root)?;
+    engine
+        .directory_children_page(
+            &path,
+            offset.unwrap_or(0) as usize,
+            limit.unwrap_or(100) as usize,
+        )
+        .map_err(|error| error.to_string())
+}
+
+/// Case-insensitive local filename search returning total matches and a bounded window.
+#[tauri::command]
+fn local_search_files(
+    data_dir: Option<String>,
+    app: tauri::AppHandle,
+    query: String,
+    limit: Option<u32>,
+) -> Result<tele_drive_core::FileSearchResult, String> {
+    let root = repository_root(data_dir, &app);
+    let engine = open_engine(&root)?;
+    engine
+        .search_files(&query, limit.unwrap_or(50) as usize)
+        .map_err(|error| error.to_string())
+}
+
+/// Lightweight local catalogue counters plus leading task rows for the UI shell.
+#[tauri::command]
+fn local_overview(
+    data_dir: Option<String>,
+    app: tauri::AppHandle,
+    task_limit: Option<u32>,
+) -> Result<tele_drive_core::CatalogueOverview, String> {
+    let root = repository_root(data_dir, &app);
+    let engine = open_engine(&root)?;
+    engine
+        .catalogue_overview(task_limit.unwrap_or(6) as usize)
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -3912,6 +3967,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             app_info,
             local_catalogue,
+            local_directory_page,
+            local_search_files,
+            local_overview,
             trash_list,
             trash_restore,
             trash_empty,

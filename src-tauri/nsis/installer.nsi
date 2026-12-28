@@ -966,9 +966,42 @@ Function NormalizeTeleDriveInstallDir
   validate:
     StrCpy $R1 $R0 2 1
     StrCmp $R1 ":\" 0 fallback
+
+    ; Reject interior double quotes before passing the path to the System
+    ; plugin: an unescaped quote would terminate the WinAPI string argument.
+    ${StrRep} $R1 $R0 '"' ""
+    StrCmp $R1 $R0 0 fallback
+
+    ; Reject paths whose final component ends with a dot. Win32 would
+    ; otherwise silently strip the trailing dot(s) and alias another directory.
+    StrCpy $R1 $R0 1 -1
+    StrCmp $R1 "." 0 +2
+      Goto fallback
+
+    ; System::Call arguments share NSIS's string-size limit, so refuse overlong
+    ; inputs before embedding the path into the plugin call string.
+    StrLen $R2 $R0
+    IntCmp $R2 900 0 0 fallback
+
+    ; Resolve the path lexically via kernel32!GetFullPathNameW. NSIS's built-in
+    ; GetFullPathName instruction sets the error flag when the target does not
+    ; exist yet (e.g. silent `/D=` to a brand-new directory), whereas the WinAPI
+    ; call resolves `.`/`..`/separators without requiring or creating the path.
+    System::Call 'kernel32::GetFullPathNameW(w "$R0", i ${NSIS_MAX_STRLEN}, t .R2, p 0) i.R1'
     ClearErrors
-    GetFullPathName $R0 "$R0"
-    IfErrors fallback
+    IntCmp $R1 1 0 fallback 0
+    IntCmp $R1 ${NSIS_MAX_STRLEN} fallback 0 fallback
+    StrCpy $R0 $R2
+
+    ; Strip any trailing separator returned by WinAPI (for example when the
+    ; path resolves to a drive root). A root becomes "X:" and is rejected below.
+    strip_resolved_slash:
+      StrCpy $R1 $R0 1 -1
+      StrCmp $R1 "\" 0 validate_resolved
+        StrCpy $R0 $R0 -1
+        Goto strip_resolved_slash
+
+  validate_resolved:
     StrLen $R2 $R0
     IntCmp $R2 4 0 fallback 0
     StrCpy $R1 $R0 1 1

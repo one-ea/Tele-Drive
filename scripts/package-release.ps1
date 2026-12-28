@@ -63,6 +63,15 @@ foreach ($dll in $dllNames) {
         throw "Missing TDLib runtime DLL: $candidate. Run scripts/setup-native.ps1 or pass -TdlibBin."
     }
 }
+$licenseDeliverables = @(
+    [pscustomobject]@{ Name = 'LICENSE'; Source = (Join-Path $projectRoot 'LICENSE') },
+    [pscustomobject]@{ Name = 'THIRD-PARTY-NOTICES.md'; Source = (Join-Path $projectRoot 'docs/THIRD-PARTY-NOTICES.md') }
+)
+foreach ($item in $licenseDeliverables) {
+    if (-not (Test-Path -LiteralPath $item.Source -PathType Leaf)) {
+        throw "Missing license deliverable: $($item.Source)."
+    }
+}
 
 if (-not $OutputDir) { $OutputDir = Join-Path $projectRoot "release/v$Version" }
 $OutputDir = Resolve-ProjectPath $OutputDir
@@ -237,8 +246,12 @@ try {
     foreach ($dll in $dllNames) {
         Copy-Item -LiteralPath (Join-Path $TdlibBin $dll) -Destination (Join-Path $portableStage $dll)
     }
-    Copy-Item -LiteralPath (Join-Path $projectRoot 'docs/THIRD-PARTY-NOTICES.md') -Destination (Join-Path $portableStage 'THIRD-PARTY-NOTICES.md')
-    Copy-Item -LiteralPath (Join-Path $projectRoot 'LICENSE') -Destination (Join-Path $portableStage 'LICENSE')
+    foreach ($item in $licenseDeliverables) {
+        Copy-Item -LiteralPath $item.Source -Destination (Join-Path $portableStage $item.Name) -Force
+        if (-not (Test-Path -LiteralPath (Join-Path $portableStage $item.Name) -PathType Leaf)) {
+            throw "Portable staging is missing required license file: $($item.Name)."
+        }
+    }
     $portableReadme = @"
 Tele-Drive $Version portable package (Windows x64)
 
@@ -268,7 +281,11 @@ Verify this package against tele-drive-update.json and release-public-key.json
 before use. SHA-256 values are listed in SHA256SUMS.txt.
 
 Tele-Drive is licensed under the GNU General Public License v3.0
-(GPL-3.0-only); see LICENSE. Third-party notices are in THIRD-PARTY-NOTICES.md.
+(GPL-3.0-only); see LICENSE. Third-party notices, including the LGPL-3.0-only
+winfsp-rs notice and full license texts, are in THIRD-PARTY-NOTICES.md.
+
+Source code for Tele-Drive and rebuild instructions:
+https://github.com/one-ea/Tele-Drive
 "@
     Write-Utf8File -Path (Join-Path $portableStage 'README.txt') -Content $portableReadme
     $portableZip = Join-Path $OutputDir "Tele-Drive_${Version}_x64-portable.zip"
@@ -292,6 +309,56 @@ Tele-Drive is licensed under the GNU General Public License v3.0
         Copy-Item -LiteralPath $publicCertificate -Destination (Join-Path $OutputDir 'tele-drive-self-signed.cer') -Force
     }
 
+    $licensesDir = Join-Path $OutputDir 'licenses'
+    if (Test-Path -LiteralPath $licensesDir) { Remove-Item -LiteralPath $licensesDir -Recurse -Force }
+    New-Item -ItemType Directory -Path $licensesDir | Out-Null
+    foreach ($item in $licenseDeliverables) {
+        Copy-Item -LiteralPath $item.Source -Destination (Join-Path $licensesDir $item.Name) -Force
+        if (-not (Test-Path -LiteralPath (Join-Path $licensesDir $item.Name) -PathType Leaf)) {
+            throw "CLI license sidecar is missing required file: $($item.Name)."
+        }
+    }
+
+    $cliBundleStage = Join-Path $OutputDir "tele-drive-$Version-x64-cli-with-licenses"
+    if (Test-Path -LiteralPath $cliBundleStage) { Remove-Item -LiteralPath $cliBundleStage -Recurse -Force }
+    New-Item -ItemType Directory -Path $cliBundleStage | Out-Null
+    Copy-Item -LiteralPath $cliOut -Destination (Join-Path $cliBundleStage "tele-drive-$Version-x64-cli.exe") -Force
+    foreach ($item in $licenseDeliverables) {
+        Copy-Item -LiteralPath $item.Source -Destination (Join-Path $cliBundleStage $item.Name) -Force
+        if (-not (Test-Path -LiteralPath (Join-Path $cliBundleStage $item.Name) -PathType Leaf)) {
+            throw "CLI companion bundle is missing required license file: $($item.Name)."
+        }
+    }
+    $cliReadme = @"
+tele-drive $Version standalone CLI for Windows x64
+
+Run tele-drive-$Version-x64-cli.exe directly. The CLI loads TDLib from a path
+passed with --tdlib <path to tdjson.dll>; TDLib, OpenSSL and zlib DLLs are not
+included in this archive.
+
+Tele-Drive is licensed under the GNU General Public License v3.0
+(GPL-3.0-only); see LICENSE. Third-party notices with full license texts and
+copyright notices are in THIRD-PARTY-NOTICES.md. This standalone CLI does not
+link the winfsp-rs (LGPL-3.0-only) crates; those are statically linked only
+into the desktop Tele-Drive.exe documented in the same notices file.
+
+Source code for Tele-Drive and rebuild instructions:
+https://github.com/one-ea/Tele-Drive
+"@
+    Write-Utf8File -Path (Join-Path $cliBundleStage 'README.txt') -Content $cliReadme
+    $cliWithLicensesZip = Join-Path $OutputDir "tele-drive-$Version-x64-cli-with-licenses.zip"
+    if (Test-Path -LiteralPath $cliWithLicensesZip) { Remove-Item -LiteralPath $cliWithLicensesZip -Force }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [System.IO.Compression.ZipFile]::CreateFromDirectory(
+        $cliBundleStage,
+        $cliWithLicensesZip,
+        [System.IO.Compression.CompressionLevel]::Optimal,
+        $true)
+    Remove-Item -LiteralPath $cliBundleStage -Recurse -Force
+
+    # The licenses/ folder and companion CLI zip are supplementary deliverables.
+    # The signed update manifest and SHA256SUMS.txt intentionally list only the
+    # three update artifacts (installer, portable zip, standalone CLI exe) below.
     $artifactFiles = @($installerOut, $portableZip, $cliOut)
     $checksumLines = foreach ($file in $artifactFiles) {
         $hash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -304,7 +371,6 @@ Tele-Drive is licensed under the GNU General Public License v3.0
         'release-manifest',
         '--version', $Version,
         '--channel', $Channel,
-        '--notes', $Notes,
         '--platform', 'windows-x86_64',
         '--artifact', "installer=$installerOut",
         '--artifact', "portable=$portableZip",
@@ -312,6 +378,7 @@ Tele-Drive is licensed under the GNU General Public License v3.0
         '--private-key', $SigningKey,
         '--output', $manifestOut
     )
+    if ($Notes) { $manifestArgs += @('--notes', $Notes) }
     if ($BaseUrl) { $manifestArgs += @('--base-url', $BaseUrl) }
     $signed = & $cliExe @manifestArgs
     if ($LASTEXITCODE -ne 0) { throw "Release manifest signing failed with exit code $LASTEXITCODE." }
@@ -345,6 +412,8 @@ Tele-Drive is licensed under the GNU General Public License v3.0
         manifest = $manifestOut
         public_key = $publicOut
         checksums = (Join-Path $OutputDir 'SHA256SUMS.txt')
+        licenses_dir = $licensesDir
+        cli_with_licenses = $cliWithLicensesZip
         tdlib_version = $probe.telegram.version
         code_signing = $signingKind
     }
