@@ -2644,7 +2644,8 @@ def build_document() -> str:
     if "GNU GENERAL PUBLIC LICENSE" not in gpl_text or "Version 3, 29 June 2007" not in gpl_text:
         raise SystemExit("Repository LICENSE does not contain the GPLv3 text")
     LICENSE_TEXTS["gpl_3_0"] = gpl_text
-    gpl_sha = hashlib.sha256(gpl_bytes).hexdigest()
+    # Hash the line-ending-normalized text so CRLF checkouts (e.g. Windows CI) match.
+    gpl_sha = hashlib.sha256(gpl_text.encode("utf-8")).hexdigest()
 
     metadata = load_cargo_metadata()
     windows_tree = load_windows_tree()
@@ -2693,6 +2694,8 @@ def main(argv: list[str] | None = None) -> int:
             print("docs/THIRD-PARTY-NOTICES.md is missing", file=sys.stderr)
             return 1
         current = NOTICES_PATH.read_bytes()
+        # Compare line-ending-insensitively: Windows CI checkouts may use CRLF.
+        current = current.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
         if current != data:
             print(
                 "docs/THIRD-PARTY-NOTICES.md is out of date; run: python scripts/generate-third-party-notices.py",
