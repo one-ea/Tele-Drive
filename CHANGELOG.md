@@ -2,6 +2,15 @@
 
 以下为本地版本里程碑，公开下载以实际发布的附件为准。 / These milestones describe local builds. Only published release assets are public downloads.
 
+## 未发布 · Unreleased
+
+- 重构侧边导航为真实主页面路由（文件、传输任务、回收站、同步与导入、设置），替换不可用的占位入口；顶栏保留侧边快速队列抽屉。 / Rebuilt the sidebar around real main-area pages (Files, Tasks, Trash, Sync & imports, Settings), replacing placeholder links, while keeping the quick transfer drawer in the topbar.
+- 新增全屏“传输任务”页：统一展示远端 Telegram 任务与本地任务，支持按状态/来源筛选、本地任务分页、启动/暂停/继续/重试/重新入队/取消和重试全部失败任务；后台按批次执行并释放仓库锁，不阻塞界面查询；中断后未继续的任务明确显示为“已中断，可继续”。 / Added a full-screen Tasks page unifying remote Telegram and local tasks with status/source filters, local pagination, start/pause/resume/retry/requeue/cancel and retry-failed actions; background workers run in bounded batches so UI queries stay responsive, and interrupted uploads are labeled resumable.
+- 新增全屏“回收站”页：支持恢复原路径、恢复到指定路径、单项永久删除和清空（带风险确认），与设置中的回收站弹窗同步。 / Added a full-screen Trash page with restore, restore-to-path, permanent single-item delete and empty-all (with risk confirmation), synchronized with the Settings trash dialog.
+- 新增全屏“同步中心”（M3）：执行同步前必须先生成并查看计划（上传/下载/删远端/删本地/冲突/跳过计数与明细），镜像/双向与含删除计划执行前风险确认，触发大批量删除阈值时需二次确认并显式传递强制标志；已收敛配置显示空计划；新预览自动取消旧未执行计划，避免遗留孤儿计划记录。 / Added the full-screen Sync Center (M3): execution requires viewing a generated plan first (upload/download/remote-delete/local-delete/conflict/skip counts and details), mirror/two-way and deletion plans require risk confirmation, bulk-deletion thresholds require a second acknowledgement before forcing execution, converged profiles show an empty plan, and a new preview supersedes older unexecuted plans instead of leaving orphan planned runs.
+- 新增冲突中心：列出当前计划中的待处理冲突，展示本地/远端版本的时间、大小（远端未记录大小时显示 —）、SHA-256、来源与触发策略；支持保留本地、保留远端（本地副本先移入 sync-trash）、保留两份三种处理并持久化选择，执行时复用已验证的上传/下载/保留双方路径；保留两份与按选择解决都会写入冲突历史（含冲突副本路径），再次同步已收敛后计划为空。 / Added the Conflict Center: pending conflicts from the current plan show local/remote time, size (— when remote size is not recorded), SHA-256, source and policy, with persisted keep-local, keep-remote (local copy moved to sync-trash first) and keep-both choices executed through the verified upload/download/keep-both paths; keep-both and chosen resolutions are recorded in conflict history including the conflict copy path, and a converged re-sync plans zero actions.
+- 同步配置入口迁移至同步中心页并保留“导入与快照设置”入口；设置中的“立即同步”也先跳转到计划预览，不再绕过计划直接执行。 / Moved sync profiles into the Sync Center page while keeping an Imports & snapshot settings entry; the Settings “Run now” action also opens the plan preview instead of bypassing it.
+
 ## 0.1.19 Beta — 2026-12-22
 
 - 默认窗口缩小至 1024 × 620 并居中，小窗口可展开传输队列。 / The app opens centered at 1024 × 620 with an expandable transfer queue in compact windows.

@@ -31,6 +31,7 @@ mod trash;
 pub use cache::CacheReport;
 pub use catalogue::{
     CatalogueItem, CatalogueItemKind, CatalogueOverview, DirectoryPage, FileSearchResult,
+    TaskCounts, TaskListItem, TaskPage, TaskStatusFilter,
 };
 pub use imports::{
     ImportCandidate, ImportSourceKind, ImportStatus, ImportStatusUpdate, ImportSummary,
@@ -57,9 +58,9 @@ pub use naming::{
 pub use remote_index::{DirectoryBinding, RemoteSpace, RemoteVersion};
 pub use staging::{StagedFile, StagingState};
 pub use sync::{
-    SyncDiffAction, SyncDiffEntry, SyncDiffStatus, SyncMode, SyncPlan, SyncProfile,
-    SyncProfileInput, SyncRun, SyncRunStatus, SyncStateEntry, cron_due_at, schedule_due_at,
-    sync_profile_due,
+    SyncConflictResolution, SyncConflictResolutionEntry, SyncDiffAction, SyncDiffEntry,
+    SyncDiffStatus, SyncMode, SyncPlan, SyncProfile, SyncProfileInput, SyncRun, SyncRunStatus,
+    SyncStateEntry, cron_due_at, schedule_due_at, sync_profile_due,
 };
 pub use timestamps::FileTimestamps;
 pub use trash::{RestoreOutcome, TrashEntry, TrashKind};
@@ -68,6 +69,7 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
 
@@ -191,6 +193,7 @@ impl Engine {
             14 => {}
             15 => {}
             16 => {}
+            17 => {}
             _ => {
                 return Err(Error::Invalid(
                     "unsupported repository schema version".into(),
@@ -210,6 +213,7 @@ impl Engine {
         m4::migrate_version_vectors(&mut connection)?;
         sync::migrate_schedules_and_filters(&mut connection)?;
         timestamps::migrate(&mut connection)?;
+        sync::migrate_conflict_resolutions(&mut connection)?;
         fs::create_dir_all(root.join("staging"))?;
         Ok(Self {
             connection,
@@ -302,7 +306,37 @@ impl Engine {
         &mut self,
         id: i64,
         chunk_budget: Option<u64>,
+        progress: impl FnMut(TransferProgress),
+    ) -> Result<RunReport> {
+        self.run_with_controls(id, chunk_budget, progress, None, None)
+    }
+
+    /// Process a task while checking caller-owned pause and cancel flags at
+    /// durable chunk boundaries.
+    ///
+    /// Flags are observed before the next chunk is written while bytes remain.
+    /// Pausing leaves the task in `paused` and cancelling leaves it in
+    /// `cancelled`; both return `Ok` with the updated report so callers can
+    /// inspect the final state. Chunks recorded before the boundary stay
+    /// available for a later resume or retry. The `chunk_budget` pause behaves
+    /// as in [`Engine::run`].
+    pub fn run_controlled(
+        &mut self,
+        id: i64,
+        chunk_budget: Option<u64>,
+        pause: &AtomicBool,
+        cancel: &AtomicBool,
+    ) -> Result<RunReport> {
+        self.run_with_controls(id, chunk_budget, |_| {}, Some(pause), Some(cancel))
+    }
+
+    fn run_with_controls(
+        &mut self,
+        id: i64,
+        chunk_budget: Option<u64>,
         mut progress: impl FnMut(TransferProgress),
+        pause: Option<&AtomicBool>,
+        cancel: Option<&AtomicBool>,
     ) -> Result<RunReport> {
         let task = self.task(id)?;
         if task.state == TaskState::Completed {
@@ -322,7 +356,7 @@ impl Engine {
             "UPDATE tasks SET state='uploading',last_error=NULL WHERE id=?1",
             [id],
         )?;
-        match self.run_inner(&task, chunk_budget, &mut progress) {
+        match self.run_inner(&task, chunk_budget, &mut progress, pause, cancel) {
             Ok(report) => Ok(report),
             Err(error) => {
                 self.connection.execute(
@@ -339,6 +373,8 @@ impl Engine {
         task: &Task,
         chunk_budget: Option<u64>,
         progress: &mut impl FnMut(TransferProgress),
+        pause: Option<&AtomicBool>,
+        cancel: Option<&AtomicBool>,
     ) -> Result<RunReport> {
         let source: String = self.connection.query_row(
             "SELECT source FROM tasks WHERE id=?1",
@@ -397,14 +433,29 @@ impl Engine {
                 total_bytes: task.size,
                 processed_chunks: ordinal,
             });
-            if remaining > 0 && chunk_budget.is_some_and(|budget| written_chunks >= budget) {
-                self.connection
-                    .execute("UPDATE tasks SET state='paused' WHERE id=?1", [task.id])?;
-                return Ok(RunReport {
-                    task: self.task(task.id)?,
-                    written_chunks,
-                    reused_chunks,
-                });
+            if remaining > 0 {
+                if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+                    self.connection.execute(
+                        "UPDATE tasks SET state='cancelled',last_error=NULL WHERE id=?1",
+                        [task.id],
+                    )?;
+                    return Ok(RunReport {
+                        task: self.task(task.id)?,
+                        written_chunks,
+                        reused_chunks,
+                    });
+                }
+                if pause.is_some_and(|flag| flag.load(Ordering::Relaxed))
+                    || chunk_budget.is_some_and(|budget| written_chunks >= budget)
+                {
+                    self.connection
+                        .execute("UPDATE tasks SET state='paused' WHERE id=?1", [task.id])?;
+                    return Ok(RunReport {
+                        task: self.task(task.id)?,
+                        written_chunks,
+                        reused_chunks,
+                    });
+                }
             }
         }
         let mut extra = [0];
@@ -454,6 +505,62 @@ impl Engine {
             "UPDATE tasks SET state='cancelled',last_error=NULL WHERE id=?1",
             [id],
         )?;
+        self.task(id)
+    }
+
+    /// Pause a queued or uploading task before its next chunk is written.
+    ///
+    /// Paused tasks are returned unchanged so repeated pause requests are
+    /// idempotent. Completed, cancelled and failed tasks cannot be paused.
+    pub fn pause_task(&mut self, id: i64) -> Result<Task> {
+        let task = self.task(id)?;
+        match task.state {
+            TaskState::Queued | TaskState::Uploading => {
+                self.connection
+                    .execute("UPDATE tasks SET state='paused' WHERE id=?1", [id])?;
+                self.task(id)
+            }
+            TaskState::Paused => Ok(task),
+            TaskState::Completed => Err(Error::Invalid("completed tasks cannot be paused".into())),
+            TaskState::Cancelled => Err(Error::Invalid("cancelled tasks cannot be paused".into())),
+            TaskState::Failed => Err(Error::Invalid("failed tasks cannot be paused".into())),
+        }
+    }
+
+    /// Requeue a failed, cancelled, paused or queued task for another attempt.
+    ///
+    /// The source file must still exist and the destination must not conflict
+    /// with another file, staging entry or active task. Committed chunks are
+    /// retained so the resumed attempt can reuse them. Completed and uploading
+    /// tasks cannot be retried here; resume an interrupted upload by running it.
+    pub fn retry_task(&mut self, id: i64) -> Result<Task> {
+        let task = self.task(id)?;
+        match task.state {
+            TaskState::Queued | TaskState::Failed | TaskState::Cancelled | TaskState::Paused => {}
+            TaskState::Completed => {
+                return Err(Error::Invalid("completed tasks cannot be retried".into()));
+            }
+            TaskState::Uploading => {
+                return Err(Error::Invalid("uploading tasks cannot be retried".into()));
+            }
+        }
+        let source: String =
+            self.connection
+                .query_row("SELECT source FROM tasks WHERE id=?1", [id], |row| {
+                    row.get(0)
+                })?;
+        if !Path::new(&source).is_file() {
+            return Err(Error::Invalid("task source file no longer exists".into()));
+        }
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        ensure_destination(&transaction, &task.path, Some(task.id))?;
+        transaction.execute(
+            "UPDATE tasks SET state='queued',last_error=NULL WHERE id=?1",
+            [id],
+        )?;
+        transaction.commit()?;
         self.task(id)
     }
 

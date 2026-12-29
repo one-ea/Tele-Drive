@@ -8,7 +8,86 @@ type MockLocalItem = {
   staging_state?: string
 }
 
-type MockLocalTask = { id: number; path: string; size: number; state: string; completed_chunks: number; last_error?: string | null }
+type MockLocalTask = {
+  id: number
+  path: string
+  size: number
+  state: string
+  completed_chunks: number
+  last_error?: string | null
+  chunk_size?: number
+  source?: string
+  processed_bytes?: number
+  total_chunks?: number
+  sha256?: string
+}
+
+type MockRemoteJob = {
+  id: string
+  kind?: string
+  title?: string
+  path?: string | null
+  state?: string
+  phase?: string
+  bytes_done?: number
+  bytes_total?: number
+  speed_bps?: number
+  eta_seconds?: number | null
+  error_code?: string | null
+  error?: string | null
+  created_at?: number
+  updated_at?: number
+  attempts?: number
+  open_on_complete?: boolean
+}
+
+type MockTrashEntry = {
+  id: number
+  original_path: string
+  name?: string
+  kind?: 'file' | 'directory'
+  size?: number
+  sha256?: string | null
+  deleted_at?: number
+}
+
+type MockSyncEntry = {
+  action: 'upload' | 'download' | 'delete_remote' | 'delete_local' | 'conflict' | 'skip'
+  relative_path: string
+  reason?: string
+  size?: number
+  local_path?: string
+  remote_path?: string
+  local_sha256?: string
+  remote_sha256?: string
+  remote_content_sha256?: string
+  status?: string
+  error?: string | null
+}
+
+type MockSyncProfile = {
+  id: number
+  name: string
+  local_root?: string
+  destination_root?: string
+  mode?: 'backup' | 'mirror' | 'two_way'
+  allow_delete?: boolean
+  allow_mass_delete?: boolean
+  enabled?: boolean
+  last_status?: string | null
+  last_run_at?: number | null
+}
+
+type MockSyncPlanSpec = { status?: string; entries?: MockSyncEntry[] }
+
+type MockSyncHistory = {
+  kind: string
+  relative_path?: string | null
+  profile_name?: string
+  details?: string | Record<string, unknown>
+  created_at?: number
+  run_id?: number
+}
 
 async function mockTauri(
   page: Page,
@@ -18,12 +97,147 @@ async function mockTauri(
     vcRuntimeInstalled?: boolean
     localItems?: MockLocalItem[]
     localTasks?: MockLocalTask[]
+    remoteJobs?: MockRemoteJob[]
+    trashEntries?: MockTrashEntry[]
+    runningTaskIds?: number[]
+    syncProfiles?: MockSyncProfile[]
+    syncPlans?: Record<number, MockSyncPlanSpec>
+    syncHistory?: MockSyncHistory[]
   } = {},
 ) {
   await page.addInitScript((runtime) => {
     const remote = runtime.remote
     const localItems: MockLocalItem[] = runtime.localItems ?? []
     const localTasks: MockLocalTask[] = runtime.localTasks ?? []
+    const remoteJobs = (runtime.remoteJobs ?? []).map((job) => ({
+      kind: 'upload',
+      title: job.id,
+      path: null,
+      state: 'queued',
+      phase: 'queued',
+      bytes_done: 0,
+      bytes_total: 0,
+      speed_bps: 0,
+      eta_seconds: null,
+      error_code: null,
+      error: null,
+      created_at: 1,
+      updated_at: 1,
+      attempts: 0,
+      open_on_complete: false,
+      ...job,
+    }))
+    const trashEntries = (runtime.trashEntries ?? []).map((entry, index) => ({
+      name: entry.original_path.split('/').filter(Boolean).pop() ?? entry.original_path,
+      kind: 'file',
+      size: 0,
+      sha256: null,
+      deleted_at: 1700000000 + index,
+      ...entry,
+    }))
+    const runningTaskIds = new Set<number>(runtime.runningTaskIds ?? [])
+    const syncProfiles = (runtime.syncProfiles ?? []).map((profile) => ({
+      local_root: 'C:\\mockdata\\source',
+      destination_root: '/Backup',
+      mode: 'backup',
+      allow_delete: false,
+      allow_mass_delete: false,
+      interval_seconds: null,
+      schedule_time: null,
+      schedule_cron: null,
+      include_patterns: [],
+      exclude_patterns: [],
+      enabled: true,
+      created_at: 1700000000,
+      updated_at: 1700000000,
+      last_run_at: null,
+      last_status: null,
+      ...profile,
+    }))
+    const syncPlanSpecs: Record<number, MockSyncPlanSpec> = runtime.syncPlans ?? {}
+    const syncHistory: MockSyncHistory[] = runtime.syncHistory ?? []
+    const syncResolutions: Record<string, 'keep_local' | 'keep_remote'> = {}
+    const defaultSyncReason = (action: MockSyncEntry['action']) => ({
+      upload: 'new_local',
+      download: 'new_remote',
+      delete_remote: 'remote_extra',
+      delete_local: 'local_deleted',
+      conflict: 'both_changed',
+      skip: 'delete_disabled',
+    })[action] ?? 'new_local'
+    const syncEntries = (profileId: number) => (syncPlanSpecs[profileId]?.entries ?? []).map((entry, index) => ({
+      id: index + 1,
+      run_id: 1,
+      action: entry.action,
+      relative_path: entry.relative_path,
+      local_path: entry.local_path ?? `C:\\mockdata\\source\\${entry.relative_path}`,
+      remote_path: entry.remote_path ?? `/Backup/${entry.relative_path}`,
+      reason: entry.reason ?? defaultSyncReason(entry.action),
+      size: entry.size ?? 2048,
+      local_sha256: entry.local_sha256 ?? 'a'.repeat(64),
+      remote_sha256: entry.remote_sha256 ?? 'b'.repeat(64),
+      remote_content_sha256: entry.remote_content_sha256 ?? 'b'.repeat(64),
+      remote_chat_id: -100,
+      remote_message_id: 10,
+      remote_multipart: false,
+      status: entry.status ?? (entry.action === 'skip' ? 'skipped' : 'planned'),
+      error: entry.error ?? null,
+    }))
+    const buildSyncPlan = (profileId: number, forceMassDelete: boolean) => {
+      const spec = syncPlanSpecs[profileId] ?? { entries: [] }
+      const entries = syncEntries(profileId)
+      const counts = { upload: 0, download: 0, delete_remote: 0, delete_local: 0, conflict: 0, skip: 0 }
+      for (const entry of entries) counts[entry.action] += 1
+      const profile = syncProfiles.find((item) => item.id === profileId)
+      const deleteCount = counts.delete_remote + counts.delete_local
+      const status = forceMassDelete
+        ? 'planned'
+        : (spec.status ?? (deleteCount > 0 && !profile?.allow_mass_delete ? 'needs_confirmation' : 'planned'))
+      return {
+        run: {
+          id: 1,
+          profile_id: profileId,
+          mode: profile?.mode ?? 'backup',
+          status,
+          planned_at: 1700001000,
+          started_at: null,
+          finished_at: null,
+          local_files: entries.length,
+          remote_files: entries.length,
+          uploads: counts.upload,
+          downloads: counts.download,
+          deletes_remote: counts.delete_remote,
+          deletes_local: counts.delete_local,
+          conflicts: counts.conflict,
+          error: null,
+        },
+        entries,
+      }
+    }
+    const normalizeTaskItem = (task: MockLocalTask) => {
+      const size = Number(task.size ?? 0)
+      const chunkSize = Number(task.chunk_size ?? 1048576)
+      const completed = Number(task.completed_chunks ?? 0)
+      return {
+        id: task.id,
+        path: task.path,
+        size,
+        sha256: task.sha256 ?? '0'.repeat(64),
+        chunk_size: chunkSize,
+        state: task.state,
+        completed_chunks: completed,
+        last_error: task.last_error ?? null,
+        source: task.source ?? `C:\\mockdata\\source-${task.id}.bin`,
+        processed_bytes: task.processed_bytes ?? (task.state === 'completed' ? size : Math.min(size, completed * chunkSize)),
+        total_chunks: task.total_chunks ?? Math.max(1, Math.ceil(size / Math.max(1, chunkSize))),
+      }
+    }
+    const taskStatusMatches = (task: MockLocalTask, status: string) => {
+      if (status === 'all') return true
+      if (status === 'active') return task.state === 'queued' || task.state === 'uploading'
+      return task.state === status
+    }
+    const localTaskById = (taskId: number) => localTasks.find((task) => task.id === taskId)
     const localDirectoryPage = (args: { path?: string; offset?: number; limit?: number } | undefined) => {
       const directory = (args?.path ?? '/').replace(/\/+$/, '') || '/'
       const prefix = directory === '/' ? '/' : `${directory}/`
@@ -184,7 +398,146 @@ async function mockTauri(
               mount: { mounted: false },
             }
           case 'remote_jobs':
-            return { jobs: [], active: null }
+            return { jobs: remoteJobs.map((job) => ({ ...job })), active: null }
+          case 'task_page': {
+            const status = String(args?.status ?? 'all')
+            const offset = Math.max(0, Number(args?.offset ?? 0))
+            const limit = Math.max(1, Number(args?.limit ?? 25))
+            const counts = {
+              all: localTasks.length,
+              active: localTasks.filter((task) => taskStatusMatches(task, 'active')).length,
+              paused: localTasks.filter((task) => task.state === 'paused').length,
+              failed: localTasks.filter((task) => task.state === 'failed').length,
+              completed: localTasks.filter((task) => task.state === 'completed').length,
+              cancelled: localTasks.filter((task) => task.state === 'cancelled').length,
+            }
+            const filtered = localTasks
+              .filter((task) => taskStatusMatches(task, status))
+              .sort((left, right) => right.id - left.id)
+            return {
+              items: filtered.slice(offset, offset + limit).map(normalizeTaskItem),
+              offset,
+              limit,
+              total: filtered.length,
+              counts,
+              running: [...runningTaskIds],
+            }
+          }
+          case 'task_start': {
+            const task = localTaskById(Number(args?.taskId))
+            if (!task) throw new Error('task not found')
+            if (task.state === 'completed') throw new Error('task already completed')
+            task.state = 'uploading'
+            runningTaskIds.add(task.id)
+            return { ...task }
+          }
+          case 'task_pause': {
+            const task = localTaskById(Number(args?.taskId))
+            if (!task) throw new Error('task not found')
+            if (task.state === 'completed') throw new Error('task already completed')
+            runningTaskIds.delete(task.id)
+            task.state = 'paused'
+            return { ...task }
+          }
+          case 'task_cancel': {
+            const task = localTaskById(Number(args?.taskId))
+            if (!task) throw new Error('task not found')
+            if (task.state === 'completed') throw new Error('completed task cannot be cancelled')
+            runningTaskIds.delete(task.id)
+            task.state = 'cancelled'
+            return { ...task }
+          }
+          case 'task_retry': {
+            const task = localTaskById(Number(args?.taskId))
+            if (!task) throw new Error('task not found')
+            task.last_error = null
+            task.state = 'uploading'
+            runningTaskIds.add(task.id)
+            return { ...task }
+          }
+          case 'remote_cancel': {
+            const job = remoteJobs.find((item) => item.id === args?.jobId)
+            if (!job) throw new Error('remote job not found')
+            if (job.state === 'completed') throw new Error('completed job cannot be cancelled')
+            job.state = 'cancelled'
+            return { job: { ...job } }
+          }
+          case 'remote_retry': {
+            const job = remoteJobs.find((item) => item.id === args?.jobId)
+            if (!job) throw new Error('remote job not found')
+            job.state = 'queued'
+            job.error = null
+            job.error_code = null
+            return { job: { ...job } }
+          }
+          case 'trash_list':
+            return trashEntries.map((entry) => ({ ...entry }))
+          case 'trash_restore': {
+            const index = trashEntries.findIndex((entry) => entry.id === Number(args?.id))
+            if (index < 0) throw new Error('trash entry not found')
+            const [entry] = trashEntries.splice(index, 1)
+            return { path: args?.destination ?? entry.original_path }
+          }
+          case 'trash_empty': {
+            if (args?.id === null || args?.id === undefined) {
+              const removed = trashEntries.length
+              trashEntries.splice(0, trashEntries.length)
+              return { removed }
+            }
+            const index = trashEntries.findIndex((entry) => entry.id === Number(args?.id))
+            if (index >= 0) trashEntries.splice(index, 1)
+            return { removed: index >= 0 ? 1 : 0 }
+          }
+          case 'sync_profiles':
+            return syncProfiles.map((profile) => ({ ...profile }))
+          case 'sync_plan': {
+            const profileId = Number(args?.profile_id)
+            return buildSyncPlan(profileId, Boolean(args?.force_mass_delete))
+          }
+          case 'sync_run_start':
+            return { job: { id: 'sync-job-1', kind: 'sync', title: 'sync', state: 'queued' } }
+          case 'sync_conflict_center': {
+            const pending = []
+            for (const profile of syncProfiles) {
+              for (const entry of syncEntries(profile.id)) {
+                if (entry.action !== 'conflict' || entry.status === 'skipped') continue
+                const key = `${profile.id}:${entry.relative_path.toLowerCase()}`
+                pending.push({
+                  profile_id: profile.id,
+                  profile_name: profile.name,
+                  profile_mode: profile.mode,
+                  run_id: 1,
+                  planned_at: 1700001000,
+                  entry,
+                  resolution: syncResolutions[key] ?? null,
+                  local_modified_at: 1700000000,
+                  remote_version: 2,
+                })
+              }
+            }
+            return {
+              pending,
+              history: syncHistory.map((item, index) => ({
+                id: index + 1,
+                profile_id: syncProfiles[0]?.id ?? 1,
+                profile_name: item.profile_name ?? syncProfiles[0]?.name ?? 'Sync',
+                kind: item.kind,
+                relative_path: item.relative_path ?? null,
+                run_id: item.run_id ?? 1,
+                details: typeof item.details === 'string' ? item.details : JSON.stringify(item.details ?? {}),
+                created_at: item.created_at ?? 1700000500,
+              })),
+            }
+          }
+          case 'sync_conflict_resolve': {
+            const key = `${Number(args?.profile_id)}:${String(args?.relative_path ?? '').toLowerCase()}`
+            const resolution = args?.resolution
+            if (resolution === 'keep_local' || resolution === 'keep_remote') syncResolutions[key] = resolution
+            else delete syncResolutions[key]
+            return { status: 'updated', resolution }
+          }
+          case 'sync_runs':
+            return []
           case 'vault_status':
             return { ...state.vault }
           case 'vault_create_enable': {
@@ -244,6 +597,12 @@ async function mockTauri(
     vcRuntimeInstalled: options.vcRuntimeInstalled ?? true,
     localItems: options.localItems ?? [],
     localTasks: options.localTasks ?? [],
+    remoteJobs: options.remoteJobs ?? [],
+    trashEntries: options.trashEntries ?? [],
+    runningTaskIds: options.runningTaskIds ?? [],
+    syncProfiles: options.syncProfiles ?? [],
+    syncPlans: options.syncPlans ?? {},
+    syncHistory: options.syncHistory ?? [],
   })
 }
 
@@ -508,4 +867,429 @@ test('local browsing uses SQLite pages and backend search without full catalogue
 
   const allCalls = await page.evaluate(() => window.__testState.calls.map((call: { cmd: string }) => call.cmd))
   expect(allCalls).not.toContain('local_catalogue')
+})
+
+test('task center navigates, filters, pages and controls local tasks without full catalogue IPC', async ({ page }) => {
+  const tasks: MockLocalTask[] = [
+    { id: 1, path: '/Docs/failed-one.bin', size: 4096, state: 'failed', completed_chunks: 2, chunk_size: 1024, last_error: 'checksum mismatch' },
+    { id: 2, path: '/Docs/failed-two.bin', size: 2048, state: 'failed', completed_chunks: 1, chunk_size: 1024, last_error: 'source file missing' },
+    { id: 3, path: '/Docs/cancelled-one.bin', size: 2048, state: 'cancelled', completed_chunks: 1, chunk_size: 1024 },
+    { id: 4, path: '/Docs/cancelled-two.bin', size: 2048, state: 'cancelled', completed_chunks: 1, chunk_size: 1024 },
+    { id: 5, path: '/Docs/paused-one.bin', size: 4096, state: 'paused', completed_chunks: 2, chunk_size: 1024 },
+    { id: 6, path: '/Docs/paused-two.bin', size: 4096, state: 'paused', completed_chunks: 1, chunk_size: 1024 },
+    { id: 7, path: '/Docs/active-upload.bin', size: 8192, state: 'uploading', completed_chunks: 3, chunk_size: 1024 },
+    { id: 8, path: '/Docs/queued-one.bin', size: 1024, state: 'queued', completed_chunks: 0, chunk_size: 1024 },
+  ]
+  for (let id = 9; id <= 60; id += 1) {
+    tasks.push({ id, path: `/Docs/done-${id}.bin`, size: 2048, state: 'completed', completed_chunks: 2, chunk_size: 1024 })
+  }
+  await mockTauri(page, { localTasks: tasks, runningTaskIds: [7] })
+  await page.goto('/')
+  await expect(page.locator('#nav-task-count')).toHaveText('60')
+
+  const taskPageCalls = async () => page.evaluate(() => window.__testState.calls
+    .filter((call: { cmd: string }) => call.cmd === 'task_page')
+    .map((call: { args: { status?: string; offset?: number; limit?: number } }) => call.args))
+  const commandCalls = async (cmd: string) => page.evaluate((name) => window.__testState.calls
+    .filter((call: { cmd: string }) => call.cmd === name)
+    .map((call: { args: Record<string, unknown> }) => call.args), cmd)
+
+  const navTasks = page.locator('a[href="#task-center"]')
+  await navTasks.click()
+  await expect(page.locator('[data-main-panel="tasks"]')).toBeVisible()
+  await expect(page.locator('[data-main-panel="files"]')).toBeHidden()
+  await expect(navTasks).toHaveAttribute('aria-current', 'page')
+  await expect(navTasks).toHaveClass(/active/)
+  await expect(page.locator('a[href="#files"]')).not.toHaveAttribute('aria-current', 'page')
+  await expect(page.locator('#nav-task-count')).toHaveText('60')
+
+  await expect.poll(async () => (await taskPageCalls()).some((args) => args.status === 'all' && args.offset === 0 && args.limit === 25)).toBe(true)
+  const rows = page.locator('[data-task-local-list] li.task-item')
+  await expect(rows).toHaveCount(25)
+  await expect(page.locator('[data-task-local-list] tbody')).toHaveCount(0)
+  await expect(page.locator('[data-task-local-page-status]')).toHaveText('第 1–25 项，共 60 项')
+  await expect(page.locator('[data-task-local-prev]')).toBeDisabled()
+  await expect(page.locator('[data-task-local-next]')).toBeEnabled()
+  await expect(page.locator('[data-task-filter-count="all"]')).toHaveText('60')
+  await expect(page.locator('[data-task-filter-count="active"]')).toHaveText('2')
+  await expect(page.locator('[data-task-filter-count="failed"]')).toHaveText('2')
+
+  await page.locator('[data-task-local-next]').click()
+  await expect.poll(async () => (await taskPageCalls()).some((args) => args.status === 'all' && args.offset === 25 && args.limit === 25)).toBe(true)
+  await expect(page.locator('[data-task-local-page-status]')).toHaveText('第 26–50 项，共 60 项')
+  await expect(rows).toHaveCount(25)
+  await page.locator('[data-task-local-prev]').click()
+  await expect.poll(async () => (await taskPageCalls()).filter((args) => args.status === 'all' && args.offset === 0).length).toBeGreaterThanOrEqual(2)
+  await expect(page.locator('[data-task-local-page-status]')).toHaveText('第 1–25 项，共 60 项')
+
+  await page.locator('[data-task-status="failed"]').click()
+  await expect(page.locator('[data-task-status="failed"]')).toHaveAttribute('aria-pressed', 'true')
+  await expect.poll(async () => (await taskPageCalls()).some((args) => args.status === 'failed' && args.offset === 0)).toBe(true)
+  await expect(rows).toHaveCount(2)
+  await expect(page.locator('[data-task-local-list] li[data-task-id="1"]')).toContainText('checksum mismatch')
+  await expect(page.locator('[data-task-local-list] li[data-task-id="2"]')).toContainText('source file missing')
+  await expect(page.locator('[data-task-local-list] li[data-task-id="2"] .task-status-pill')).toHaveText('失败')
+
+  await page.locator('[data-task-local-list] li[data-task-id="1"] [data-local-task-retry]').click()
+  await expect.poll(async () => (await commandCalls('task_retry')).some((args) => args.taskId === 1)).toBe(true)
+  await expect(rows).toHaveCount(1)
+  await expect(page.locator('[data-task-local-list] li[data-task-id="1"]')).toHaveCount(0)
+  await expect(page.locator('[data-task-filter-count="failed"]')).toHaveText('1')
+
+  await page.locator('[data-task-status="paused"]').click()
+  await expect(rows).toHaveCount(2)
+  await page.locator('[data-task-local-list] li[data-task-id="5"] [data-local-task-start]').click()
+  await expect.poll(async () => (await commandCalls('task_start')).some((args) => args.taskId === 5)).toBe(true)
+  await expect(rows).toHaveCount(1)
+  await expect(page.locator('[data-task-local-list] li[data-task-id="5"]')).toHaveCount(0)
+
+  await page.locator('[data-task-status="active"]').click()
+  await expect(rows).toHaveCount(4)
+  const runningRow = page.locator('[data-task-local-list] li[data-task-id="7"]')
+  await expect(runningRow.locator('.task-status-pill')).toHaveText('处理中')
+  await expect(runningRow.locator('.task-status-pill')).toHaveAttribute('data-state', 'uploading')
+  await expect(runningRow.locator('[data-local-task-pause]')).toBeVisible()
+  await runningRow.locator('[data-local-task-pause]').click()
+  await expect.poll(async () => (await commandCalls('task_pause')).some((args) => args.taskId === 7)).toBe(true)
+  await expect(rows).toHaveCount(3)
+  await expect(runningRow).toHaveCount(0)
+
+  await page.locator('[data-task-local-list] li[data-task-id="8"] [data-local-task-cancel]').click()
+  const risk = page.locator('#risk-dialog')
+  await expect(risk).toBeVisible()
+  await expect(risk).toHaveClass(/risk-yellow/)
+  await expect(risk.locator('[data-risk-title]')).toContainText('取消本地任务')
+  await risk.locator('[data-risk-confirm]').click()
+  await expect.poll(async () => (await commandCalls('task_cancel')).some((args) => args.taskId === 8)).toBe(true)
+  await expect(rows).toHaveCount(2)
+
+  await page.locator('[data-task-status="cancelled"]').click()
+  await expect(rows).toHaveCount(3)
+  const cancelledRow = page.locator('[data-task-local-list] li[data-task-id="8"]')
+  await expect(cancelledRow).toBeVisible()
+  await expect(cancelledRow.locator('.task-status-pill')).toHaveText('已取消')
+  await expect(cancelledRow.locator('[data-local-task-retry]')).toHaveText('重新加入队列')
+
+  const allCalls = await page.evaluate(() => window.__testState.calls.map((call: { cmd: string }) => call.cmd))
+  expect(allCalls).not.toContain('local_catalogue')
+})
+
+test('task center filters remote jobs by source and controls retry and cancel', async ({ page }) => {
+  await mockTauri(page, {
+    localTasks: [
+      { id: 1, path: '/Docs/done.bin', size: 2048, state: 'completed', completed_chunks: 1 },
+      { id: 2, path: '/Docs/queued.bin', size: 2048, state: 'queued', completed_chunks: 0 },
+    ],
+    remoteJobs: [
+      {
+        id: 'job-run',
+        kind: 'upload',
+        title: 'upload-archive.bin',
+        path: '/Docs/upload-archive.bin',
+        state: 'running',
+        phase: 'uploading',
+        bytes_done: 5000000,
+        bytes_total: 12000000,
+        speed_bps: 1500000,
+        eta_seconds: 5,
+        attempts: 1,
+      },
+      {
+        id: 'job-fail',
+        kind: 'download',
+        title: 'download-report.pdf',
+        path: '/Docs/download-report.pdf',
+        state: 'failed',
+        phase: 'failed',
+        bytes_done: 1024,
+        bytes_total: 4096,
+        error_code: 'network',
+        error: 'connection reset',
+        attempts: 1,
+      },
+    ],
+  })
+  await page.goto('/')
+  await expect(page.locator('#nav-task-count')).toHaveText('4')
+  await page.locator('a[href="#task-center"]').click()
+  const remoteSection = page.locator('[data-task-remote-section]')
+  const localSection = page.locator('[data-task-local-section]')
+  const remoteRows = page.locator('[data-task-remote-rows] .remote-job')
+  await expect(remoteSection).toBeVisible()
+  await expect(remoteRows).toHaveCount(2)
+  await expect(localSection).toBeVisible()
+  await expect(page.locator('[data-task-local-list] li.task-item')).toHaveCount(2)
+  await expect(page.locator('[data-task-local-list] li[data-task-id="2"] [data-local-task-start]')).toHaveText('开始')
+
+  const commandCalls = async (cmd: string) => page.evaluate((name) => window.__testState.calls
+    .filter((call: { cmd: string }) => call.cmd === name)
+    .map((call: { args: Record<string, unknown> }) => call.args), cmd)
+
+  await page.locator('[data-task-source]').selectOption('remote')
+  await expect(localSection).toBeHidden()
+  await expect(remoteSection).toBeVisible()
+  await expect(remoteRows).toHaveCount(2)
+  await expect(page.locator('[data-task-filter-count="all"]')).toHaveText('2')
+  await expect(page.locator('[data-task-filter-count="active"]')).toHaveText('1')
+  await expect(page.locator('[data-task-filter-count="failed"]')).toHaveText('1')
+
+  const failedJob = remoteSection.locator('.remote-job[data-job-id="job-fail"]')
+  await expect(failedJob).toHaveClass(/failed/)
+  await failedJob.locator('[data-retry-job]').click()
+  const risk = page.locator('#risk-dialog')
+  await expect(risk).toBeVisible()
+  await expect(risk).toHaveClass(/risk-yellow/)
+  await expect(risk.locator('[data-risk-title]')).toContainText('重试远端任务')
+  await risk.locator('[data-risk-confirm]').click()
+  await expect.poll(async () => (await commandCalls('remote_retry')).some((args) => args.jobId === 'job-fail')).toBe(true)
+  await expect(failedJob).toHaveClass(/queued/)
+  await expect(failedJob.locator('[data-retry-job]')).toHaveCount(0)
+
+  const runningJob = remoteSection.locator('.remote-job[data-job-id="job-run"]')
+  await expect(runningJob.locator('[data-cancel-job]')).toBeVisible()
+  await runningJob.locator('[data-cancel-job]').click()
+  await expect(risk).toBeVisible()
+  await expect(risk).toHaveClass(/risk-yellow/)
+  await expect(risk.locator('[data-risk-title]')).toContainText('取消远端任务')
+  await risk.locator('[data-risk-confirm]').click()
+  await expect.poll(async () => (await commandCalls('remote_cancel')).some((args) => args.jobId === 'job-run')).toBe(true)
+  await expect(runningJob).toHaveClass(/cancelled/)
+  await expect(runningJob.locator('[data-cancel-job]')).toHaveCount(0)
+
+  await page.locator('[data-task-source]').selectOption('all')
+  await expect(localSection).toBeVisible()
+  await expect(page.locator('[data-task-local-list] li.task-item')).toHaveCount(2)
+  await expect(remoteRows).toHaveCount(2)
+  await expect(page.locator('[data-task-filter-count="all"]')).toHaveText('4')
+})
+
+test('trash page restores entries and empties trash with risk confirmation', async ({ page }) => {
+  await mockTauri(page, {
+    trashEntries: [
+      { id: 11, original_path: '/Docs/deleted-report.pdf', name: 'deleted-report.pdf', kind: 'file', size: 4096, deleted_at: 1700000000 },
+      { id: 12, original_path: '/Docs/old-folder', name: 'old-folder', kind: 'directory', deleted_at: 1700000100 },
+    ],
+  })
+  await page.goto('/')
+  const navTrash = page.locator('a[href="#trash"]')
+  await navTrash.click()
+  await expect(page.locator('[data-main-panel="trash"]')).toBeVisible()
+  await expect(page.locator('[data-main-panel="files"]')).toBeHidden()
+  await expect(navTrash).toHaveAttribute('aria-current', 'page')
+  const pageRows = page.locator('[data-trash-page-list] .trash-row')
+  await expect(pageRows).toHaveCount(2)
+  await expect(pageRows.first()).toContainText('deleted-report.pdf')
+  await expect(pageRows.first()).toContainText('/Docs/deleted-report.pdf')
+  await expect(page.locator('[data-trash-page-summary]')).toContainText('共 2 项')
+  await expect(page.locator('[data-trash-page-empty]')).toBeEnabled()
+  await expect.poll(async () => page.evaluate(() => window.__testState.calls.some((call: { cmd: string }) => call.cmd === 'trash_list'))).toBe(true)
+
+  await page.locator('[data-trash-page-list] .trash-row[data-trash-id="11"] [data-trash-page-restore]').click()
+  await expect.poll(async () => page.evaluate(() => window.__testState.calls.some((call: { cmd: string; args?: { id?: number; destination?: unknown } }) => call.cmd === 'trash_restore' && call.args?.id === 11 && call.args?.destination === null))).toBe(true)
+  await expect(pageRows).toHaveCount(1)
+  await expect(pageRows.first()).toContainText('/Docs/old-folder')
+  await expect(page.locator('[data-trash-page-summary]')).toContainText('共 1 项')
+
+  await page.locator('[data-trash-page-empty]').click()
+  const risk = page.locator('#risk-dialog')
+  await expect(risk).toBeVisible()
+  await expect(risk).toHaveClass(/risk-red/)
+  await expect(risk.locator('[data-risk-confirm]')).toBeDisabled()
+  await risk.locator('[data-risk-ack]').check()
+  await risk.locator('[data-risk-confirm]').click()
+  await expect.poll(async () => page.evaluate(() => window.__testState.calls.some((call: { cmd: string; args?: { id?: unknown } }) => call.cmd === 'trash_empty' && call.args?.id === null))).toBe(true)
+  await expect(pageRows).toHaveCount(0)
+  await expect(page.locator('[data-trash-page-list]')).toContainText('回收站为空')
+  await expect(page.locator('[data-trash-page-summary]')).toContainText('共 0 项')
+  await expect(page.locator('[data-trash-page-empty]')).toBeDisabled()
+
+  await page.locator('a[href="#files"]').click()
+  await expect(page.locator('[data-main-panel="files"]')).toBeVisible()
+  await expect(page.locator('[data-main-panel="trash"]')).toBeHidden()
+  await expect(page.locator('a[href="#files"]')).toHaveAttribute('aria-current', 'page')
+})
+
+test('topbar search from task center returns to files search', async ({ page }) => {
+  await mockTauri(page, {
+    localItems: [
+      { name: 'Docs', path: '/Docs', kind: 'folder' },
+      { name: 'special-report.pdf', path: '/Docs/special-report.pdf', kind: 'file', size: 2048 },
+    ],
+    localTasks: [{ id: 1, path: '/Docs/special-report.pdf', size: 2048, state: 'completed', completed_chunks: 1 }],
+  })
+  await page.goto('/')
+  await expect(page.locator('tbody tr[data-path="/Docs"]')).toBeVisible()
+  await page.locator('a[href="#task-center"]').click()
+  await expect(page.locator('[data-main-panel="tasks"]')).toBeVisible()
+  await expect(page.locator('[data-main-panel="files"]')).toBeHidden()
+
+  await page.locator('#file-search').fill('REPORT')
+  await expect(page.locator('[data-main-panel="files"]')).toBeVisible()
+  await expect(page.locator('[data-main-panel="tasks"]')).toBeHidden()
+  await expect(page.locator('a[href="#files"]')).toHaveAttribute('aria-current', 'page')
+  await expect.poll(async () => {
+    const calls = await page.evaluate(() => window.__testState.calls)
+    const searchCall = calls.find((call: { cmd: string }) => call.cmd === 'local_search_files')
+    return searchCall?.args
+  }).toMatchObject({ query: 'REPORT', limit: 50 })
+  await expect(page.locator('tbody tr[data-path="/Docs/special-report.pdf"]')).toBeVisible()
+  await expect(page.locator('[data-page-summary]')).toContainText('找到 1 个匹配文件')
+})
+
+test('sync center previews a plan before execution and enqueues confirmed runs', async ({ page }) => {
+  await mockTauri(page, {
+    syncProfiles: [{ id: 1, name: 'docs-backup', mode: 'backup' }],
+    syncPlans: {
+      1: {
+        entries: [
+          { action: 'upload', relative_path: 'docs/new.txt', reason: 'new_local', size: 4096 },
+          { action: 'skip', relative_path: 'tmp/ignore.txt', reason: 'delete_disabled' },
+        ],
+      },
+    },
+  })
+  await page.goto('/')
+  const nav = page.locator('a[data-main-nav="sync"]')
+  await nav.click()
+  await expect(page.locator('[data-main-panel="sync"]')).toBeVisible()
+  await expect(page.locator('[data-main-panel="files"]')).toBeHidden()
+  await expect(nav).toHaveAttribute('aria-current', 'page')
+
+  await page.locator('[data-sync-preview="1"]').click()
+  const preview = page.locator('[data-sync-preview-panel]')
+  await expect(preview).toBeVisible()
+  await expect(preview.locator('[data-sync-count-kind="upload"] strong')).toHaveText('1')
+  await expect(preview.locator('[data-sync-count-kind="skip"] strong')).toHaveText('1')
+  await expect(preview.locator('[data-sync-entry-path="docs/new.txt"]')).toBeVisible()
+  await expect(page.locator('[data-sync-empty-plan]')).toHaveCount(0)
+
+  await preview.locator('[data-sync-preview-run]').click()
+  const risk = page.locator('#risk-dialog')
+  await expect(risk).toBeVisible()
+  await expect(risk).toHaveClass(/risk-yellow/)
+  await risk.locator('[data-risk-confirm]').click()
+  await expect.poll(async () => page.evaluate(() => window.__testState.calls
+    .filter((call: { cmd: string }) => call.cmd === 'sync_run_start')
+    .map((call: { args: Record<string, unknown> }) => call.args))).toEqual([
+    expect.objectContaining({ profile_id: 1, force_mass_delete: false }),
+  ])
+  await expect(preview).toBeHidden()
+})
+
+test('sync center requires second acknowledgement for bulk deletes and confirmation for mirror deletes', async ({ page }) => {
+  await mockTauri(page, {
+    syncProfiles: [
+      { id: 1, name: 'bulk-mirror', mode: 'mirror', allow_delete: true },
+      { id: 2, name: 'small-mirror', mode: 'mirror', allow_delete: true, allow_mass_delete: true },
+    ],
+    syncPlans: {
+      1: {
+        entries: [
+          { action: 'delete_remote', relative_path: 'gone-1.txt' },
+          { action: 'delete_remote', relative_path: 'gone-2.txt' },
+          { action: 'upload', relative_path: 'keep.txt' },
+        ],
+      },
+      2: {
+        status: 'planned',
+        entries: [{ action: 'delete_remote', relative_path: 'extra.txt' }],
+      },
+    },
+  })
+  await page.goto('/')
+  await page.locator('a[data-main-nav="sync"]').click()
+  await expect(page.locator('[data-sync-preview="1"]')).toBeVisible()
+
+  await page.locator('[data-sync-preview="1"]').click()
+  const preview = page.locator('[data-sync-preview-panel]')
+  await expect(preview.locator('[data-sync-mass-delete-warning]')).toBeVisible()
+  await preview.locator('[data-sync-preview-run]').click()
+  let risk = page.locator('#risk-dialog')
+  await expect(risk).toBeVisible()
+  await expect(risk).toHaveClass(/risk-red/)
+  await expect(risk.locator('[data-risk-ack-wrap]')).toBeVisible()
+  await expect(risk.locator('[data-risk-confirm]')).toBeDisabled()
+  await risk.locator('[data-risk-ack]').check()
+  await expect(risk.locator('[data-risk-confirm]')).toBeEnabled()
+  await risk.locator('[data-risk-confirm]').click()
+  await expect.poll(async () => page.evaluate(() => window.__testState.calls
+    .filter((call: { cmd: string }) => call.cmd === 'sync_run_start')
+    .map((call: { args: Record<string, unknown> }) => call.args))).toEqual([
+    expect.objectContaining({ profile_id: 1, force_mass_delete: true }),
+  ])
+
+  await page.locator('[data-sync-preview="2"]').click()
+  await expect(preview.locator('[data-sync-delete-warning]')).toBeVisible()
+  await expect(preview.locator('[data-sync-mass-delete-warning]')).toHaveCount(0)
+  await preview.locator('[data-sync-preview-run]').click()
+  risk = page.locator('#risk-dialog')
+  await expect(risk).toBeVisible()
+  await expect(risk).toHaveClass(/risk-red/)
+  await risk.locator('[data-risk-ack]').check()
+  await risk.locator('[data-risk-confirm]').click()
+  await expect.poll(async () => page.evaluate(() => window.__testState.calls
+    .filter((call: { cmd: string }) => call.cmd === 'sync_run_start')
+    .map((call: { args: Record<string, unknown> }) => call.args))).toHaveLength(2)
+  const argsList = await page.evaluate(() => window.__testState.calls
+    .filter((call: { cmd: string }) => call.cmd === 'sync_run_start')
+    .map((call: { args: { profile_id?: number; force_mass_delete?: boolean } }) => call.args))
+  expect(argsList[1]).toMatchObject({ profile_id: 2, force_mass_delete: false })
+})
+
+test('sync center renders an empty plan when the profile is converged', async ({ page }) => {
+  await mockTauri(page, {
+    syncProfiles: [{ id: 7, name: 'converged', mode: 'two_way' }],
+    syncPlans: { 7: { entries: [] } },
+  })
+  await page.goto('/')
+  await page.locator('a[data-main-nav="sync"]').click()
+  await page.locator('[data-sync-preview="7"]').click()
+  const preview = page.locator('[data-sync-preview-panel]')
+  await expect(preview).toBeVisible()
+  await expect(preview.locator('[data-sync-empty-plan]')).toContainText('空计划')
+  await expect(preview.locator('[data-sync-preview-run]')).toBeDisabled()
+})
+
+test('conflict center shows both versions, saves conflict resolution and lists keep-both history', async ({ page }) => {
+  await mockTauri(page, {
+    syncProfiles: [{ id: 3, name: 'docs-two-way', mode: 'two_way' }],
+    syncPlans: {
+      3: {
+        entries: [
+          { action: 'conflict', relative_path: 'docs/report.txt', reason: 'both_changed', size: 4096, local_sha256: 'a'.repeat(64), remote_sha256: 'c'.repeat(64) },
+        ],
+      },
+    },
+    syncHistory: [
+      {
+        kind: 'conflict_kept_both',
+        relative_path: 'docs/both.txt',
+        details: { resolution: 'keep_both', conflict_path: 'docs/both (conflict 9).txt' },
+        created_at: 1700000600,
+      },
+    ],
+  })
+  await page.goto('/')
+  await page.locator('a[data-main-nav="sync"]').click()
+  const conflict = page.locator('.sync-conflict-item[data-conflict-path="docs/report.txt"]')
+  await expect(conflict).toBeVisible()
+  await expect(conflict).toContainText('a'.repeat(64))
+  await expect(conflict).toContainText('c'.repeat(64))
+  await expect(conflict.locator('[data-sync-resolve-resolution="keep_local"]')).toHaveAttribute('aria-pressed', 'false')
+  await expect(page.locator('.sync-history-row')).toContainText('docs/both (conflict 9).txt')
+
+  await conflict.locator('[data-sync-resolve-resolution="keep_local"]').click()
+  await expect.poll(async () => page.evaluate(() => window.__testState.calls
+    .filter((call: { cmd: string }) => call.cmd === 'sync_conflict_resolve')
+    .map((call: { args: Record<string, unknown> }) => call.args))).toEqual([
+    expect.objectContaining({ profile_id: 3, relative_path: 'docs/report.txt', resolution: 'keep_local' }),
+  ])
+  await expect(page.locator('.sync-conflict-item[data-conflict-path="docs/report.txt"] [data-sync-resolve-resolution="keep_local"]')).toHaveAttribute('aria-pressed', 'true')
+
+  await page.locator('[data-sync-preview="3"]').click()
+  const preview = page.locator('[data-sync-preview-panel]')
+  await expect(preview.locator('[data-entry-resolution]')).toContainText('保留本地')
+
+  await page.locator('.sync-conflict-item [data-sync-resolve-resolution="keep_remote"]').click()
+  await expect(page.locator('.sync-conflict-item [data-sync-resolve-resolution="keep_remote"]')).toHaveAttribute('aria-pressed', 'true')
 })

@@ -174,6 +174,46 @@ impl SyncDiffStatus {
     }
 }
 
+/// Manual resolution applied to the next two-way conflict on one path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SyncConflictResolution {
+    /// Upload the local version, replacing the remote version.
+    KeepLocal,
+    /// Download the remote version, replacing the local file after preserving it in sync trash.
+    KeepRemote,
+}
+
+impl SyncConflictResolution {
+    fn parse(value: &str) -> Result<Self> {
+        match value {
+            "keep_local" => Ok(Self::KeepLocal),
+            "keep_remote" => Ok(Self::KeepRemote),
+            _ => Err(Error::Integrity("unknown sync conflict resolution".into())),
+        }
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::KeepLocal => "keep_local",
+            Self::KeepRemote => "keep_remote",
+        }
+    }
+}
+
+/// Persisted manual conflict resolution for one profile path.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct SyncConflictResolutionEntry {
+    /// Profile owning the pending resolution.
+    pub profile_id: i64,
+    /// Relative path inside the sync root.
+    pub relative_path: String,
+    /// Resolution applied when this path next conflicts.
+    pub resolution: SyncConflictResolution,
+    /// Last update time in Unix seconds.
+    pub updated_at: u64,
+}
+
 /// Configuration for creating or updating a sync profile.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SyncProfileInput {
@@ -748,6 +788,28 @@ pub(crate) fn validate_profile_schedule_and_filters(input: &SyncProfileInput) ->
 
 fn valid_sha256(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+/// Add manual conflict resolutions (schema v17).
+pub(super) fn migrate_conflict_resolutions(connection: &mut Connection) -> Result<()> {
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version >= 17 {
+        return Ok(());
+    }
+    let transaction = connection.transaction()?;
+    transaction.execute_batch(
+        "CREATE TABLE IF NOT EXISTS sync_conflict_resolutions (
+            profile_id INTEGER NOT NULL REFERENCES sync_profiles(id) ON DELETE CASCADE,
+            relative_key TEXT NOT NULL,
+            relative_path TEXT NOT NULL,
+            resolution TEXT NOT NULL CHECK(resolution IN ('keep_local','keep_remote')),
+            updated_at INTEGER NOT NULL,
+            PRIMARY KEY(profile_id, relative_key)
+        );",
+    )?;
+    transaction.pragma_update(None, "user_version", 17)?;
+    transaction.commit()?;
+    Ok(())
 }
 
 /// Add cron scheduling and include/exclude filter columns (schema v15).
@@ -1731,6 +1793,12 @@ impl Engine {
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        // A new preview supersedes older unexecuted plans instead of leaving
+        // orphan planned runs behind in the history.
+        transaction.execute(
+            "UPDATE sync_runs SET status='cancelled',finished_at=?2 WHERE profile_id=?1 AND status IN ('planned','needs_confirmation')",
+            params![profile_id, now as i64],
+        )?;
         for (relative_path, local_sha, remote_sha, remote_path) in &unchanged {
             let key = comparison_key(relative_path);
             transaction.execute(
@@ -1851,6 +1919,88 @@ impl Engine {
         Ok(statement
             .query_map([run_id], diff_row)?
             .collect::<std::result::Result<Vec<_>, _>>()?)
+    }
+
+    /// Persist or clear the manual resolution for the next conflict on a path.
+    pub fn set_sync_conflict_resolution(
+        &mut self,
+        profile_id: i64,
+        relative_path: &str,
+        resolution: Option<SyncConflictResolution>,
+    ) -> Result<()> {
+        self.sync_profile(profile_id)?;
+        let normalized = normalize_path(&format!("/{relative_path}"))?;
+        let relative_path = normalized.trim_start_matches('/');
+        let key = comparison_key(relative_path);
+        match resolution {
+            Some(resolution) => {
+                self.connection.execute(
+                    "INSERT INTO sync_conflict_resolutions(profile_id,relative_key,relative_path,resolution,updated_at) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(profile_id,relative_key) DO UPDATE SET relative_path=excluded.relative_path,resolution=excluded.resolution,updated_at=excluded.updated_at",
+                    params![
+                        profile_id,
+                        key,
+                        relative_path,
+                        resolution.as_str(),
+                        now_seconds() as i64
+                    ],
+                )?;
+            }
+            None => {
+                self.connection.execute(
+                    "DELETE FROM sync_conflict_resolutions WHERE profile_id=?1 AND relative_key=?2",
+                    params![profile_id, key],
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Return the stored manual resolution for one path, if any.
+    pub fn sync_conflict_resolution(
+        &self,
+        profile_id: i64,
+        relative_path: &str,
+    ) -> Result<Option<SyncConflictResolution>> {
+        let normalized = normalize_path(&format!("/{relative_path}"))?;
+        let relative_path = normalized.trim_start_matches('/');
+        let key = comparison_key(relative_path);
+        self.connection
+            .query_row(
+                "SELECT resolution FROM sync_conflict_resolutions WHERE profile_id=?1 AND relative_key=?2",
+                params![profile_id, key],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?
+            .map(|value| SyncConflictResolution::parse(&value))
+            .transpose()
+    }
+
+    /// List stored manual conflict resolutions for a profile.
+    pub fn sync_conflict_resolutions(
+        &self,
+        profile_id: i64,
+    ) -> Result<Vec<SyncConflictResolutionEntry>> {
+        let mut statement = self.connection.prepare(
+            "SELECT profile_id,relative_path,resolution,updated_at FROM sync_conflict_resolutions WHERE profile_id=?1 ORDER BY relative_path",
+        )?;
+        let mut entries = Vec::new();
+        for row in statement.query_map([profile_id], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, i64>(3)?,
+            ))
+        })? {
+            let (profile_id, relative_path, resolution, updated_at) = row?;
+            entries.push(SyncConflictResolutionEntry {
+                profile_id,
+                relative_path,
+                resolution: SyncConflictResolution::parse(&resolution)?,
+                updated_at: u64::try_from(updated_at).unwrap_or_default(),
+            });
+        }
+        Ok(entries)
     }
 
     /// Mark a planned run as running. Runs needing confirmation are rejected.

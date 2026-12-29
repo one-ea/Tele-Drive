@@ -15,8 +15,8 @@ use std::{
 
 use serde_json::{Value, json};
 use tele_drive_core::{
-    Engine, SyncDiffAction, SyncDiffStatus, SyncPlan, SyncProfileInput, SyncRunStatus,
-    SyncSnapshotWatchInput, TombstoneSide, map_component, with_collision_suffix,
+    Engine, SyncConflictResolution, SyncDiffAction, SyncDiffStatus, SyncPlan, SyncProfileInput,
+    SyncRunStatus, SyncSnapshotWatchInput, TombstoneSide, map_component, with_collision_suffix,
 };
 
 use crate::{
@@ -457,7 +457,24 @@ pub fn run_profile(
             let mut engine = Engine::open(root)?;
             engine.update_sync_diff(entry.id, SyncDiffStatus::Running, None)?;
         }
-        let result: Result<(), Box<dyn Error>> = match entry.action {
+        // A manually resolved conflict reuses the verified upload/download
+        // execution paths instead of overwriting either side silently.
+        let conflict_resolution = if entry.action == SyncDiffAction::Conflict {
+            let engine = Engine::open(root)?;
+            engine.sync_conflict_resolution(profile_id, &entry.relative_path)?
+        } else {
+            None
+        };
+        let effective_action = match (entry.action, conflict_resolution) {
+            (SyncDiffAction::Conflict, Some(SyncConflictResolution::KeepLocal)) => {
+                SyncDiffAction::Upload
+            }
+            (SyncDiffAction::Conflict, Some(SyncConflictResolution::KeepRemote)) => {
+                SyncDiffAction::Download
+            }
+            (action, _) => action,
+        };
+        let result: Result<(), Box<dyn Error>> = match effective_action {
             SyncDiffAction::Upload => (|| {
                 let local_path = entry
                     .local_path
@@ -989,13 +1006,49 @@ pub fn run_profile(
                     local_sha,
                     &remote_conflict_path,
                 )?;
+                let details = serde_json::json!({
+                    "resolution": "keep_both",
+                    "conflict_path": conflict_relative,
+                    "conflict_remote_path": remote_conflict_path,
+                })
+                .to_string();
+                engine.record_sync_event(
+                    profile_id,
+                    "conflict_kept_both",
+                    Some(&entry.relative_path),
+                    Some(local_sha),
+                    Some(run_id),
+                    &details,
+                )?;
                 Ok(())
             })(),
             SyncDiffAction::Skip => Ok(()),
         };
         let mut engine = Engine::open(root)?;
         match result {
-            Ok(()) => engine.update_sync_diff(entry.id, SyncDiffStatus::Done, None)?,
+            Ok(()) => {
+                engine.update_sync_diff(entry.id, SyncDiffStatus::Done, None)?;
+                if entry.action == SyncDiffAction::Conflict && conflict_resolution.is_some() {
+                    engine.set_sync_conflict_resolution(profile_id, &entry.relative_path, None)?;
+                    let resolution = if effective_action == SyncDiffAction::Upload {
+                        "keep_local"
+                    } else {
+                        "keep_remote"
+                    };
+                    let details = json!({"resolution": resolution}).to_string();
+                    engine.record_sync_event(
+                        profile_id,
+                        "conflict_resolved",
+                        Some(&entry.relative_path),
+                        entry
+                            .local_sha256
+                            .as_deref()
+                            .or(entry.remote_content_sha256.as_deref()),
+                        Some(run_id),
+                        &details,
+                    )?;
+                }
+            }
             Err(error) => {
                 let description = localized_text(error.as_ref(), locale);
                 engine.update_sync_diff(entry.id, SyncDiffStatus::Failed, Some(&description))?;

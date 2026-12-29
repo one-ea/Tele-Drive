@@ -88,6 +88,73 @@ pub struct CatalogueOverview {
     pub task_items: Vec<Task>,
 }
 
+/// Largest task page accepted by [`Engine::task_page`].
+const MAX_TASK_PAGE_SIZE: usize = 200;
+
+/// State filter applied to paginated task listing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskStatusFilter {
+    /// Every task regardless of state.
+    All,
+    /// Tasks that are queued or uploading.
+    Active,
+    /// Tasks paused at a durable chunk boundary.
+    Paused,
+    /// Tasks whose most recent attempt failed.
+    Failed,
+    /// Tasks whose file has been published.
+    Completed,
+    /// Tasks cancelled without publishing a file.
+    Cancelled,
+}
+
+/// Whole-repository task counters grouped by state.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct TaskCounts {
+    /// Total number of tasks.
+    pub all: u64,
+    /// Combined count of queued and uploading tasks.
+    pub active: u64,
+    /// Tasks in the `paused` state.
+    pub paused: u64,
+    /// Tasks in the `failed` state.
+    pub failed: u64,
+    /// Tasks in the `completed` state.
+    pub completed: u64,
+    /// Tasks in the `cancelled` state.
+    pub cancelled: u64,
+}
+
+/// One persisted task enriched with its source path and durable chunk progress.
+#[derive(Debug, Clone, Serialize)]
+pub struct TaskListItem {
+    /// Persisted task fields, flattened into the serialized object.
+    #[serde(flatten)]
+    pub task: Task,
+    /// Source file path recorded when the task was queued.
+    pub source: String,
+    /// Bytes covered by durably recorded chunks.
+    pub processed_bytes: u64,
+    /// Chunks expected for the task size and chunk size.
+    pub total_chunks: u64,
+}
+
+/// One filtered window of tasks together with global counters.
+#[derive(Debug, Clone, Serialize)]
+pub struct TaskPage {
+    /// Requested task rows, newest first.
+    pub items: Vec<TaskListItem>,
+    /// Zero-based offset of the first returned row.
+    pub offset: u64,
+    /// Effective page size after clamping.
+    pub limit: u64,
+    /// Total tasks matching the status filter.
+    pub total: u64,
+    /// Whole-repository task counters by state.
+    pub counts: TaskCounts,
+}
+
 /// Builds a LIKE pattern that matches `literal` as a prefix, escaping the
 /// wildcard characters `%` and `_` and the escape character itself.
 fn escape_like(literal: &str) -> String {
@@ -561,6 +628,106 @@ impl Engine {
             tasks,
             completed_tasks,
             task_items: self.task_list(Some(task_limit))?,
+        })
+    }
+
+    /// List one page of tasks filtered by state, newest first.
+    ///
+    /// `limit` is clamped to `1..=200`. `total` counts every task matching the
+    /// filter and `counts` spans the whole repository regardless of the filter.
+    /// Each item carries its source path, bytes covered by recorded chunks and
+    /// the expected chunk count derived from `size` and `chunk_size`.
+    pub fn task_page(
+        &self,
+        filter: TaskStatusFilter,
+        offset: usize,
+        limit: usize,
+    ) -> Result<TaskPage> {
+        let limit = limit.clamp(1, MAX_TASK_PAGE_SIZE);
+        let offset_index = i64::try_from(offset).unwrap_or(i64::MAX);
+        let where_clause = match filter {
+            TaskStatusFilter::All => "",
+            TaskStatusFilter::Active => " WHERE t.state IN ('queued','uploading')",
+            TaskStatusFilter::Paused => " WHERE t.state='paused'",
+            TaskStatusFilter::Failed => " WHERE t.state='failed'",
+            TaskStatusFilter::Completed => " WHERE t.state='completed'",
+            TaskStatusFilter::Cancelled => " WHERE t.state='cancelled'",
+        };
+
+        // Page ids first so chunk aggregation only touches rows on this page.
+        let page_sql = format!(
+            "WITH page AS (
+                 SELECT t.id FROM tasks t{where_clause}
+                 ORDER BY t.id DESC LIMIT :limit OFFSET :offset
+             )
+             SELECT t.id,t.path,t.size,t.sha256,t.chunk_size,t.state,t.last_error,
+                    count(c.ordinal),t.source,coalesce(sum(c.size),0)
+             FROM page p
+             JOIN tasks t ON t.id=p.id
+             LEFT JOIN chunks c ON c.task_id=t.id
+             GROUP BY t.id
+             ORDER BY t.id DESC"
+        );
+        let mut statement = self.connection.prepare(&page_sql)?;
+        let rows = statement.query_map(
+            named_params! {
+                ":limit": limit as i64,
+                ":offset": offset_index,
+            },
+            |row| {
+                let task = task_row(row)?;
+                let source: String = row.get(8)?;
+                let processed_bytes = read_u64(row, 9)?;
+                Ok((task, source, processed_bytes))
+            },
+        )?;
+        let mut items = Vec::new();
+        for row in rows {
+            let (task, source, processed_bytes) = row?;
+            let total_chunks = if task.size == 0 {
+                0
+            } else {
+                task.size.div_ceil(u64::from(task.chunk_size))
+            };
+            items.push(TaskListItem {
+                task,
+                source,
+                processed_bytes,
+                total_chunks,
+            });
+        }
+
+        let total_sql = format!("SELECT count(*) FROM tasks t{where_clause}");
+        let total = self
+            .connection
+            .query_row(&total_sql, [], |row| read_u64(row, 0))?;
+
+        let mut counts = TaskCounts::default();
+        let mut count_statement = self
+            .connection
+            .prepare("SELECT state,count(*) FROM tasks GROUP BY state")?;
+        let count_rows = count_statement
+            .query_map([], |row| Ok((row.get::<_, String>(0)?, read_u64(row, 1)?)))?;
+        for row in count_rows {
+            let (state, count) = row?;
+            let state = TaskState::parse(&state)
+                .map_err(|_| Error::Integrity("unknown task state".into()))?;
+            counts.all += count;
+            match state {
+                TaskState::Queued | TaskState::Uploading => counts.active += count,
+                TaskState::Paused => counts.paused += count,
+                TaskState::Failed => counts.failed += count,
+                TaskState::Completed => counts.completed += count,
+                TaskState::Cancelled => counts.cancelled += count,
+            }
+        }
+
+        Ok(TaskPage {
+            items,
+            offset: offset as u64,
+            limit: limit as u64,
+            total,
+            counts,
         })
     }
 }

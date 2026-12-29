@@ -587,3 +587,61 @@ fn two_way_skips_deletions_without_permission_and_rejects_repo_source()
     ));
     Ok(())
 }
+
+#[test]
+fn conflict_resolution_persists_and_new_preview_supersedes_old_plan()
+-> Result<(), Box<dyn StdError>> {
+    let directory = tempfile::tempdir()?;
+    let root = directory.path().join("repository");
+    let source = directory.path().join("source");
+    fs::create_dir_all(&source)?;
+    fs::write(source.join("both.txt"), b"local changed")?;
+    let mut engine = Engine::open(&root)?;
+    engine.import_remote_index(
+        &[],
+        &[remote_version("/Backup/Docs/both.txt", "remote changed")],
+    )?;
+    let mut input = profile(&source, SyncMode::TwoWay, true, true);
+    input.name = "conflict-center".into();
+    let saved = engine.save_sync_profile(None, &input)?;
+    engine.record_sync_state(
+        saved.id,
+        "both.txt",
+        &sha256_hex(b"baseline"),
+        &sha256_hex(b"baseline"),
+        "/Backup/Docs/both.txt",
+    )?;
+    let first = engine.plan_sync(saved.id, false)?;
+    assert_eq!(first.entries.len(), 1);
+    assert_eq!(first.entries[0].action, SyncDiffAction::Conflict);
+    assert_eq!(engine.sync_conflict_resolution(saved.id, "both.txt")?, None);
+    engine.set_sync_conflict_resolution(
+        saved.id,
+        "both.txt",
+        Some(tele_drive_core::SyncConflictResolution::KeepLocal),
+    )?;
+    assert_eq!(
+        engine.sync_conflict_resolution(saved.id, "BOTH.TXT")?,
+        Some(tele_drive_core::SyncConflictResolution::KeepLocal)
+    );
+    let stored = engine.sync_conflict_resolutions(saved.id)?;
+    assert_eq!(stored.len(), 1);
+    assert_eq!(stored[0].relative_path, "both.txt");
+    assert_eq!(
+        stored[0].resolution,
+        tele_drive_core::SyncConflictResolution::KeepLocal
+    );
+    // A stored resolution never rewrites the plan silently; the conflict entry
+    // stays visible and the chosen resolution is applied only when executed.
+    let second = engine.plan_sync(saved.id, false)?;
+    assert_eq!(second.entries.len(), 1);
+    assert_eq!(second.entries[0].action, SyncDiffAction::Conflict);
+    assert_eq!(
+        engine.sync_run(first.run.id)?.status,
+        SyncRunStatus::Cancelled
+    );
+    engine.set_sync_conflict_resolution(saved.id, "both.txt", None)?;
+    assert!(engine.sync_conflict_resolutions(saved.id)?.is_empty());
+    assert_eq!(engine.sync_conflict_resolution(saved.id, "both.txt")?, None);
+    Ok(())
+}

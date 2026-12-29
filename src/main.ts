@@ -58,6 +58,8 @@ type IconName =
   | 'pause'
   | 'close'
   | 'check'
+  | 'trash'
+  | 'refresh'
 
 type FileRow = {
   name: string
@@ -194,11 +196,60 @@ type SyncDiffEntry = {
   remote_path?: string | null
   reason: string
   size?: number | null
+  local_sha256?: string | null
+  remote_sha256?: string | null
+  remote_content_sha256?: string | null
+  remote_chat_id?: number | null
+  remote_message_id?: number | null
+  remote_multipart?: boolean | null
   status: string
   error?: string | null
 }
 
+type SyncPlan = { run: SyncRun; entries: SyncDiffEntry[] }
+type SyncConflictResolutionValue = 'keep_local' | 'keep_remote' | 'both'
+type PendingSyncConflict = {
+  profile_id: number
+  profile_name: string
+  profile_mode: SyncProfile['mode']
+  run_id: number
+  planned_at: number
+  entry: SyncDiffEntry
+  resolution: 'keep_local' | 'keep_remote' | null
+  local_modified_at: number | null
+  remote_version: number | null
+}
+type SyncConflictHistoryItem = {
+  id: number
+  profile_id: number
+  profile_name: string
+  kind: string
+  relative_path: string | null
+  run_id: number | null
+  details: string
+  created_at: number
+}
+type SyncConflictCenter = { pending: PendingSyncConflict[]; history: SyncConflictHistoryItem[] }
+
 type LocalTask = { id: number; path: string; size: number; state: string; completed_chunks: number; last_error?: string | null }
+type LocalTaskItem = {
+  id: number
+  path: string
+  size: number
+  sha256: string
+  chunk_size: number
+  state: 'queued' | 'uploading' | 'paused' | 'failed' | 'completed' | 'cancelled'
+  completed_chunks: number
+  last_error?: string | null
+  source: string
+  processed_bytes: number
+  total_chunks: number
+}
+type TaskStatusFilter = 'all' | 'active' | 'paused' | 'failed' | 'completed' | 'cancelled'
+type TaskSourceFilter = 'all' | 'remote' | 'local'
+type TaskCounts = { all: number; active: number; paused: number; failed: number; completed: number; cancelled: number }
+type TaskPage = { items: LocalTaskItem[]; offset: number; limit: number; total: number; counts: TaskCounts; running: number[] }
+type MainPage = 'files' | 'tasks' | 'trash' | 'sync'
 type LocalCatalogueItem = { name: string; path: string; kind: 'folder' | 'file'; size?: number; staging_state?: string }
 type LocalDirectoryPage = { path: string; offset: number; limit: number; total: number; items: LocalCatalogueItem[] }
 type LocalSearchResults = { query: string; limit: number; total: number; items: LocalCatalogueItem[] }
@@ -311,6 +362,8 @@ let bannerKey = ''
 let loginState: LoginState = { active: false, mode: 'qr' }
 let rangeTarget: FileRow | undefined
 let syncProfiles: SyncProfile[] = []
+let syncPreview: { profileId: number; plan: SyncPlan } | null = null
+let syncConflictCenter: SyncConflictCenter = { pending: [], history: [] }
 let snapshotWatches: SyncSnapshotWatch[] = []
 let auditSchedules: BackupAuditSchedule[] = []
 let winfspStatus: WinfspStatus = {}
@@ -323,6 +376,21 @@ let localTasks: LocalTask[] = []
 let localTaskTotal = 0
 let localTaskCompleted = 0
 let jobs: RemoteJob[] = []
+// Unified main-area navigation: the files browser stays mounted while the
+// task center and trash page replace it inside <main>.
+let activeMainPage: MainPage = 'files'
+const TASK_PAGE_SIZE = 25
+const TASK_STATUS_FILTERS: TaskStatusFilter[] = ['all', 'active', 'paused', 'failed', 'completed', 'cancelled']
+let taskPage: TaskPage | null = null
+let taskStatusFilter: TaskStatusFilter = 'all'
+let taskSourceFilter: TaskSourceFilter = 'all'
+let taskLocalOffset = 0
+let taskLoadToken = 0
+let taskLocalSignature = ''
+let taskRemoteSignature = ''
+let taskEmptySignature = ''
+let trashEntries: TrashEntry[] | null = null
+let trashPageSignature = ''
 let desktopStatus: DesktopStatus = {}
 let remoteSpaces: RemoteSpace[] = []
 let remoteBindings: DirectoryBinding[] = []
@@ -364,6 +432,8 @@ const icons: Record<IconName, string> = {
   pause: '<path d="M9 5v14M15 5v14"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
   check: '<path d="m5 12 4 4L19 6"/>',
+  trash: '<path d="M4 6.5h16"/><path d="M9 6.5V4.5h6v2"/><path d="m6.5 6.5.9 12.5h9.2l.9-12.5"/><path d="M10 10v6M14 10v6"/>',
+  refresh: '<path d="M20 12a8 8 0 1 1-2.35-5.65L20 8.5"/><path d="M20 4v4.5h-4.5"/>',
 }
 
 function icon(name: IconName, label = '') {
@@ -386,7 +456,7 @@ function escapeHtml(value: string) {
 
 function setText(selector: string, text: string) {
   const element = document.querySelector<HTMLElement>(selector)
-  if (element) element.textContent = text
+  if (element && element.textContent !== text) element.textContent = text
 }
 
 function resolveLocale(tag: string): LocaleTag {
@@ -791,6 +861,7 @@ async function loadJobs() {
   if (!invoke) {
     jobs = []
     updateTransfers()
+    if (activeMainPage === 'tasks') renderTaskCenter()
     return
   }
   try {
@@ -813,6 +884,7 @@ async function loadJobs() {
     }
     jobs = next
     updateTransfers()
+    if (activeMainPage === 'tasks') renderTaskCenter()
     if (refreshRemote) {
       await loadRemoteCatalogue()
       await loadLocalCatalogue(true)
@@ -1005,6 +1077,12 @@ function updateSelection() {
     all.checked = checkboxes.length > 0 && selected === checkboxes.length
     all.indeterminate = selected > 0 && selected < checkboxes.length
   }
+  refreshNavTaskCount()
+}
+
+// The sidebar badge always reflects every local task (localTaskTotal is kept in
+// sync with task_page counts while the Task Center is active) plus remote jobs.
+function refreshNavTaskCount() {
   setText('#nav-task-count', String(localTaskTotal + jobs.length))
 }
 
@@ -1074,31 +1152,48 @@ function updateTransfers() {
   const body = drawer.querySelector('.transfer-body')
   if (body) body.innerHTML = sections.join('') || `<div class="drawer-empty"><span class="empty-state-icon">${icon('transfer')}</span><p>${escapeHtml(t('transfers.empty'))}</p></div>`
   body?.querySelectorAll<HTMLButtonElement>('[data-run-task]').forEach((button) => button.addEventListener('click', () => void runTask(Number(button.dataset.runTask))))
-  body?.querySelectorAll<HTMLButtonElement>('[data-cancel-task]').forEach((button) => button.addEventListener('click', () => openRiskDialog({
-    level: 'yellow',
-    title: t('risk.cancelLocal.title'),
-    body: t('risk.cancelLocal.body'),
-    action: t('risk.cancelLocal.action'),
-    risk: t('risk.cancelLocal.level'),
-    onConfirm: () => void cancelTask(Number(button.dataset.cancelTask)),
-  })))
-  body?.querySelectorAll<HTMLButtonElement>('[data-cancel-job]').forEach((button) => button.addEventListener('click', () => openRiskDialog({
+  body?.querySelectorAll<HTMLButtonElement>('[data-cancel-task]').forEach((button) => button.addEventListener('click', () => requestCancelLocalTask(Number(button.dataset.cancelTask))))
+  body?.querySelectorAll<HTMLButtonElement>('[data-cancel-job]').forEach((button) => button.addEventListener('click', () => requestCancelJob(button.dataset.cancelJob ?? '')))
+  body?.querySelectorAll<HTMLButtonElement>('[data-retry-job]').forEach((button) => button.addEventListener('click', () => requestRetryJob(button.dataset.retryJob ?? '')))
+  updateSelection()
+}
+
+// Shared yellow-risk confirmations so the transfer drawer and the full-screen
+// Task Center behave identically for the same remote job.
+function requestCancelJob(jobId: string) {
+  if (!jobId) return
+  openRiskDialog({
     level: 'yellow',
     title: t('risk.cancelRemote.title'),
     body: t('risk.cancelRemote.body'),
     action: t('risk.cancelRemote.action'),
     risk: t('risk.cancelRemote.level'),
-    onConfirm: () => void cancelJob(button.dataset.cancelJob ?? ''),
-  })))
-  body?.querySelectorAll<HTMLButtonElement>('[data-retry-job]').forEach((button) => button.addEventListener('click', () => openRiskDialog({
+    onConfirm: () => void cancelJob(jobId),
+  })
+}
+
+function requestRetryJob(jobId: string) {
+  if (!jobId) return
+  openRiskDialog({
     level: 'yellow',
     title: t('risk.retryRemote.title'),
     body: t('risk.retryRemote.body'),
     action: t('risk.retryRemote.action'),
     risk: t('risk.retryRemote.level'),
-    onConfirm: () => void retryJob(button.dataset.retryJob ?? ''),
-  })))
-  updateSelection()
+    onConfirm: () => void retryJob(jobId),
+  })
+}
+
+function requestCancelLocalTask(taskId: number) {
+  if (!Number.isFinite(taskId)) return
+  openRiskDialog({
+    level: 'yellow',
+    title: t('risk.cancelLocal.title'),
+    body: t('risk.cancelLocal.body'),
+    action: t('risk.cancelLocal.action'),
+    risk: t('risk.cancelLocal.level'),
+    onConfirm: () => void cancelTask(taskId),
+  })
 }
 
 async function cancelJob(jobId: string) {
@@ -1123,24 +1218,35 @@ async function retryJob(jobId: string) {
   }
 }
 
+// Background task commands return as soon as the worker is signalled, so the
+// drawer no longer blocks on a full run. task_retry requeues failed/cancelled
+// tasks (keeping verified chunks); task_start starts or resumes everything else.
+async function refreshTaskSurfaces() {
+  const work: Promise<unknown>[] = [loadLocalCatalogue(true), loadJobs()]
+  if (activeMainPage === 'tasks') work.push(loadTaskCenter(true))
+  await Promise.all(work)
+}
+
 async function runTask(taskId: number) {
   if (!invoke) return
+  const state = localTasks.find((task) => task.id === taskId)?.state ?? 'queued'
+  const command = state === 'failed' || state === 'cancelled' ? 'task_retry' : 'task_start'
   try {
-    await invoke('run_task', { dataDir: await repositoryRoot(), taskId })
-    showNotice(t('notice.localTaskDone'))
-    await loadLocalCatalogue()
+    await invoke(command, { dataDir: await repositoryRoot(), taskId })
+    showNotice(command === 'task_retry' ? t('taskCenter.retryRequested') : t('taskCenter.startRequested'))
+    await refreshTaskSurfaces()
   } catch (error) {
     showNotice(t('notice.localTaskFailed', { error: friendlyError(error) }))
-    await loadLocalCatalogue()
+    await refreshTaskSurfaces()
   }
 }
 
 async function cancelTask(taskId: number) {
   if (!invoke) return
   try {
-    await invoke('cancel_task', { dataDir: await repositoryRoot(), taskId })
+    await invoke('task_cancel', { dataDir: await repositoryRoot(), taskId })
     showNotice(t('notice.localCancelled'))
-    await loadLocalCatalogue()
+    await refreshTaskSurfaces()
   } catch (error) {
     showNotice(t('notice.localCancelFailed', { error: friendlyError(error) }))
   }
@@ -2638,6 +2744,473 @@ function rerender() {
   render()
   bindInteractions()
   void refreshAll()
+  // Re-populate the visible main page in the new locale without leaving it.
+  if (activeMainPage === 'tasks') void loadTaskCenter()
+  else if (activeMainPage === 'trash') void loadTrash()
+  else if (activeMainPage === 'sync') void loadSyncCenter()
+}
+
+// ---------------------------------------------------------------------------
+// Unified main pages: files, task center, trash
+// ---------------------------------------------------------------------------
+
+function applyMainPageVisibility() {
+  document.querySelectorAll<HTMLElement>('[data-main-panel]').forEach((panel) => {
+    panel.hidden = panel.dataset.mainPanel !== activeMainPage
+  })
+  document.querySelectorAll<HTMLAnchorElement>('[data-main-nav]').forEach((link) => {
+    const active = link.dataset.mainNav === activeMainPage
+    link.classList.toggle('active', active)
+    if (active) link.setAttribute('aria-current', 'page')
+    else link.removeAttribute('aria-current')
+  })
+}
+
+function switchMainPage(page: MainPage, options?: { load?: boolean }) {
+  activeMainPage = page
+  applyMainPageVisibility()
+  if (options?.load === false) return
+  if (page === 'files') {
+    void loadLocalCatalogue(true)
+  } else if (page === 'tasks') {
+    void loadJobs()
+    void loadTaskCenter()
+  } else if (page === 'trash') {
+    void loadTrash()
+  } else if (page === 'sync') {
+    void loadSyncCenter()
+  }
+}
+
+// The local task list is server-paginated by status: the backend applies the
+// status filter over every local task and returns aggregate counts. Remote jobs
+// are already polled in memory, so statuses are matched client-side and counts
+// for the current source filter are computed from both sides.
+function zeroTaskCounts(): TaskCounts {
+  return { all: 0, active: 0, paused: 0, failed: 0, completed: 0, cancelled: 0 }
+}
+
+function emptyTaskPage(): TaskPage {
+  return { items: [], offset: 0, limit: TASK_PAGE_SIZE, total: 0, counts: zeroTaskCounts(), running: [] }
+}
+
+function remoteJobMatchesStatus(job: RemoteJob, status: TaskStatusFilter) {
+  if (status === 'all') return true
+  if (status === 'active') return job.state === 'queued' || job.state === 'running'
+  if (status === 'paused') return false
+  return job.state === status
+}
+
+function taskFilterCount(status: TaskStatusFilter) {
+  const local = taskPage ? taskPage.counts[status] ?? 0 : 0
+  const remote = jobs.filter((job) => remoteJobMatchesStatus(job, status)).length
+  if (taskSourceFilter === 'local') return local
+  if (taskSourceFilter === 'remote') return remote
+  return local + remote
+}
+
+async function loadTaskCenter(quiet = true) {
+  // Manual/refresh loads also refresh remote jobs in one place; polling already
+  // calls loadJobs() on every tick, so background task_page polls skip it.
+  if (!quiet) void loadJobs()
+  const token = ++taskLoadToken
+  if (!invoke) {
+    taskPage = emptyTaskPage()
+    renderTaskCenter()
+    return
+  }
+  try {
+    const result = await invoke<TaskPage>('task_page', {
+      dataDir: await repositoryRoot(),
+      status: taskStatusFilter,
+      offset: taskLocalOffset,
+      limit: TASK_PAGE_SIZE,
+    })
+    if (token !== taskLoadToken) return
+    const total = Number(result.total ?? 0)
+    // Rows can leave the filtered set while a page is open (retry, cancel, worker
+    // progress). Jump back to the last valid page instead of showing an empty page.
+    const maxOffset = total === 0 ? 0 : Math.floor((total - 1) / TASK_PAGE_SIZE) * TASK_PAGE_SIZE
+    if (taskLocalOffset > maxOffset) {
+      taskLocalOffset = maxOffset
+      void loadTaskCenter(quiet)
+      return
+    }
+    taskPage = {
+      items: result.items ?? [],
+      offset: Number(result.offset ?? taskLocalOffset),
+      limit: Number(result.limit ?? TASK_PAGE_SIZE),
+      total,
+      counts: { ...zeroTaskCounts(), ...(result.counts ?? {}) },
+      running: result.running ?? [],
+    }
+    // task_page counts are authoritative for all local tasks; keep the sidebar
+    // badge and drawer counter live while the Task Center is open.
+    localTaskTotal = taskPage.counts.all
+    localTaskCompleted = taskPage.counts.completed
+    renderTaskCenter()
+  } catch (error) {
+    if (token !== taskLoadToken) return
+    if (!quiet) showNotice(t('notice.localError', { error: friendlyError(error) }))
+    if (!taskPage) {
+      taskPage = emptyTaskPage()
+      renderTaskCenter()
+    }
+  }
+}
+
+function localTaskPercent(task: LocalTaskItem) {
+  if (task.state === 'completed') return 100
+  if (task.size <= 0) return 0
+  return Math.max(0, Math.min(100, Math.round((task.processed_bytes / task.size) * 100)))
+}
+
+function localTaskError(task: LocalTaskItem) {
+  const error = task.last_error?.trim()
+  return error && task.state !== 'completed' ? error : ''
+}
+
+function renderLocalTaskItem(task: LocalTaskItem, runningIds: Set<number>) {
+  const activeUpload = task.state === 'uploading' && runningIds.has(task.id)
+  // An "uploading" row missing from `running` was interrupted by a crash/exit;
+  // it is resumable and must not look like an actively running worker.
+  const interrupted = task.state === 'uploading' && !activeUpload
+  const visualState = interrupted ? 'paused' : task.state
+  const stateLabel = interrupted
+    ? t('taskCenter.stateInterrupted')
+    : t(`localState.${task.state}` as Parameters<typeof t>[0])
+  const percent = localTaskPercent(task)
+  const doneBytes = task.state === 'completed' ? task.size : Math.max(0, Math.min(task.size, task.processed_bytes))
+  const totalChunks = task.total_chunks > 0
+    ? task.total_chunks
+    : Math.max(1, Math.ceil(task.size / Math.max(1, task.chunk_size || 1)))
+  const error = localTaskError(task)
+  const id = task.id
+  const cancel = `<button class="task-action" type="button" data-local-task-cancel="${id}">${escapeHtml(t('transfers.cancel'))}</button>`
+  const start = (label: string) => `<button class="task-action" type="button" data-local-task-start="${id}">${escapeHtml(label)}</button>${cancel}`
+  let actions = ''
+  if (task.state === 'queued') actions = start(t('taskCenter.start'))
+  else if (task.state === 'paused' || interrupted) actions = start(t('taskCenter.resume'))
+  else if (task.state === 'uploading') {
+    actions = `<button class="task-action" type="button" data-local-task-pause="${id}">${escapeHtml(t('taskCenter.pause'))}</button>${cancel}`
+  } else if (task.state === 'failed') {
+    actions = `<button class="task-action" type="button" data-local-task-retry="${id}">${escapeHtml(t('localTask.retry'))}</button>${cancel}`
+  } else if (task.state === 'cancelled') {
+    actions = `<button class="task-action" type="button" data-local-task-retry="${id}">${escapeHtml(t('taskCenter.requeue'))}</button>`
+  }
+  return `<li class="task-item" data-task-id="${id}" data-task-state="${task.state}" data-task-running="${activeUpload ? 'true' : 'false'}">
+    <div class="task-item-main">
+      <div class="task-item-head">
+        <span class="task-kind">${escapeHtml(t('taskCenter.localKind'))}</span>
+        <strong class="task-name" title="${escapeHtml(task.path)}">${escapeHtml(fileName(task.path))}</strong>
+        <span class="task-status-pill" data-state="${visualState}"${interrupted ? ' data-interrupted="true"' : ''}>${escapeHtml(stateLabel)}</span>
+      </div>
+      <div class="progress-track task-progress" role="progressbar" aria-label="${escapeHtml(fileName(task.path))}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}"><span style="width:${percent}%"></span></div>
+      <div class="task-item-meta">
+        <span class="task-bytes">${escapeHtml(formatBytes(doneBytes))} / ${escapeHtml(formatBytes(task.size))}</span>
+        <span class="task-sep" aria-hidden="true">·</span>
+        <span>${escapeHtml(t('taskCenter.chunks', { done: task.completed_chunks, total: totalChunks }))}</span>
+        <span class="task-sep" aria-hidden="true">·</span>
+        <span class="task-path" title="${escapeHtml(task.path)}">${escapeHtml(task.path)}</span>
+      </div>
+      <div class="task-item-source">${escapeHtml(t('taskCenter.sourcePath', { path: task.source || '—' }))}</div>
+      ${error ? `<p class="job-error">${escapeHtml(t('transfers.error', { reason: error }))}</p>` : ''}
+    </div>
+    ${actions ? `<div class="task-item-actions">${actions}</div>` : ''}
+  </li>`
+}
+
+// Task rows are rebuilt only when their data actually changes. Keeping focus on
+// the same action button across background polls avoids stealing keyboard focus.
+type RowFocus = { name: string; value: string }
+const ROW_FOCUS_KEYS = ['localTaskStart', 'localTaskPause', 'localTaskRetry', 'localTaskCancel', 'cancelJob', 'retryJob'] as const
+
+function captureRowFocus(container: HTMLElement): RowFocus | undefined {
+  const active = document.activeElement
+  if (!(active instanceof HTMLElement) || !container.contains(active)) return undefined
+  const button = active.closest<HTMLElement>('button')
+  if (!button) return undefined
+  for (const name of ROW_FOCUS_KEYS) {
+    const value = button.dataset[name]
+    if (value !== undefined) return { name, value }
+  }
+  return undefined
+}
+
+function restoreRowFocus(container: HTMLElement, focus: RowFocus | undefined) {
+  if (!focus) return
+  const target = [...container.querySelectorAll<HTMLElement>('button')].find((button) => button.dataset[focus.name] === focus.value)
+  target?.focus()
+}
+
+function renderTaskCenter() {
+  const panel = document.querySelector<HTMLElement>('[data-main-panel="tasks"]')
+  if (!panel) return
+  const loaded = taskPage !== null || !invoke
+  const pageData = taskPage ?? emptyTaskPage()
+  const runningIds = new Set(pageData.running)
+  const counts = pageData.counts
+  const localItems = pageData.items
+  const remoteFiltered = taskSourceFilter === 'local' ? [] : jobs.filter((job) => remoteJobMatchesStatus(job, taskStatusFilter))
+  const localLoading = !loaded && taskSourceFilter !== 'remote'
+  const localVisible = taskSourceFilter !== 'remote' && (localItems.length > 0 || localLoading)
+  const remoteVisible = taskSourceFilter !== 'local' && remoteFiltered.length > 0
+  const showEmpty = loaded && !localVisible && !remoteVisible && !localLoading
+
+  const remoteActive = jobs.filter((job) => job.state === 'queued' || job.state === 'running').length
+  const remoteFailed = jobs.filter((job) => job.state === 'failed').length
+  const activeTotal = counts.active + remoteActive
+  const failedTotal = counts.failed + remoteFailed
+  const totalAll = (taskPage ? counts.all : 0) + jobs.length
+  const summary = failedTotal > 0
+    ? `${t('taskCenter.summary', { active: activeTotal, total: totalAll })} · ${t('taskCenter.failedNote', { count: failedTotal })}`
+    : t('taskCenter.summary', { active: activeTotal, total: totalAll })
+  setText('[data-task-summary]', summary)
+  const retryFailed = panel.querySelector<HTMLButtonElement>('[data-task-retry-failed]')
+  if (retryFailed) {
+    retryFailed.disabled = failedTotal === 0
+    retryFailed.textContent = failedTotal > 0 ? t('taskCenter.retryFailedCount', { count: failedTotal }) : t('taskCenter.retryFailed')
+  }
+
+  panel.querySelectorAll<HTMLButtonElement>('[data-task-status]').forEach((button) => {
+    const status = button.dataset.taskStatus as TaskStatusFilter
+    const active = status === taskStatusFilter
+    button.classList.toggle('is-active', active)
+    button.setAttribute('aria-pressed', active ? 'true' : 'false')
+    const badge = button.querySelector<HTMLElement>('[data-task-filter-count]')
+    if (badge) badge.textContent = String(taskFilterCount(status))
+  })
+  const sourceSelect = panel.querySelector<HTMLSelectElement>('[data-task-source]')
+  if (sourceSelect && sourceSelect.value !== taskSourceFilter) sourceSelect.value = taskSourceFilter
+
+  const remoteSection = panel.querySelector<HTMLElement>('[data-task-remote-section]')
+  if (remoteSection) {
+    remoteSection.hidden = !remoteVisible
+    setText('[data-task-remote-count]', t('taskCenter.sectionCount', { count: remoteFiltered.length }))
+    const remoteRows = panel.querySelector<HTMLElement>('[data-task-remote-rows]')
+    if (remoteRows) {
+      const signature = `${taskStatusFilter}|${taskSourceFilter}|${JSON.stringify(remoteFiltered)}`
+      if (signature !== taskRemoteSignature) {
+        const focus = captureRowFocus(remoteRows)
+        remoteRows.innerHTML = remoteFiltered.map(renderRemoteJob).join('')
+        taskRemoteSignature = signature
+        restoreRowFocus(remoteRows, focus)
+      }
+    }
+  }
+
+  const localSection = panel.querySelector<HTMLElement>('[data-task-local-section]')
+  if (localSection) {
+    localSection.hidden = !localVisible
+    setText('[data-task-local-count]', t('taskCenter.sectionCount', { count: pageData.total }))
+    const localList = panel.querySelector<HTMLElement>('[data-task-local-list]')
+    if (localList) {
+      let signature: string
+      let markup: string
+      if (localLoading) {
+        signature = 'loading'
+        markup = `<li class="task-loading"><p class="space-empty">${escapeHtml(t('transfers.loading'))}</p></li>`
+      } else if (taskSourceFilter === 'remote') {
+        signature = 'hidden'
+        markup = ''
+      } else {
+        signature = JSON.stringify({
+          filter: taskStatusFilter,
+          items: localItems,
+          running: [...runningIds].sort((left, right) => left - right),
+        })
+        markup = localItems.map((task) => renderLocalTaskItem(task, runningIds)).join('')
+      }
+      if (signature !== taskLocalSignature) {
+        const focus = captureRowFocus(localList)
+        localList.innerHTML = markup
+        taskLocalSignature = signature
+        restoreRowFocus(localList, focus)
+      }
+    }
+    const pager = panel.querySelector<HTMLElement>('[data-task-pager]')
+    if (pager) {
+      pager.hidden = !(localVisible && loaded && pageData.total > 0)
+      const start = pageData.total === 0 ? 0 : pageData.offset + 1
+      const end = Math.min(pageData.offset + localItems.length, pageData.total)
+      setText('[data-task-local-page-status]', t('pagination.range', { start, end, total: pageData.total }))
+      const prev = pager.querySelector<HTMLButtonElement>('[data-task-local-prev]')
+      const next = pager.querySelector<HTMLButtonElement>('[data-task-local-next]')
+      if (prev) prev.disabled = pageData.offset <= 0 || pageData.total === 0
+      if (next) next.disabled = pageData.total === 0 || pageData.offset + localItems.length >= pageData.total
+    }
+  }
+
+  const empty = panel.querySelector<HTMLElement>('[data-task-empty]')
+  if (empty) {
+    empty.hidden = !showEmpty
+    if (showEmpty) {
+      const key = taskStatusFilter === 'all' && taskSourceFilter === 'all' ? 'taskCenter.emptyAll' : 'taskCenter.emptyFiltered'
+      if (taskEmptySignature !== key) {
+        empty.innerHTML = `<p class="space-empty">${escapeHtml(t(key as Parameters<typeof t>[0]))}</p>`
+        taskEmptySignature = key
+      }
+    }
+  }
+  refreshNavTaskCount()
+}
+
+function setTaskStatusFilter(status: TaskStatusFilter) {
+  if (taskStatusFilter === status) return
+  taskStatusFilter = status
+  taskLocalOffset = 0
+  void loadTaskCenter()
+}
+
+function setTaskSourceFilter(source: TaskSourceFilter) {
+  if (taskSourceFilter === source) return
+  taskSourceFilter = source
+  taskLocalOffset = 0
+  void loadTaskCenter()
+}
+
+function stepTaskPage(delta: -1 | 1) {
+  const total = taskPage?.total ?? 0
+  const next = taskLocalOffset + delta * TASK_PAGE_SIZE
+  if (next < 0 || next >= total) return
+  taskLocalOffset = next
+  void loadTaskCenter()
+}
+
+async function setLocalTaskCommand(button: HTMLButtonElement, command: 'task_start' | 'task_pause' | 'task_retry', taskId: number) {
+  if (!invoke || !Number.isFinite(taskId)) return
+  // Immediate feedback: the action button locks until the list refreshes.
+  button.disabled = true
+  try {
+    await invoke(command, { dataDir: await repositoryRoot(), taskId })
+    if (command === 'task_pause') showNotice(t('taskCenter.pauseRequested'))
+    else if (command === 'task_retry') showNotice(t('taskCenter.retryRequested'))
+    else showNotice(t('taskCenter.startRequested'))
+    await Promise.all([loadTaskCenter(true), loadJobs()])
+  } catch (error) {
+    button.disabled = false
+    showNotice(t('notice.localTaskActionFailed', { error: friendlyError(error) }))
+  }
+}
+
+const RETRY_FAILED_LIMIT = 200
+const RETRY_FAILED_REMOTE_LIMIT = 100
+
+async function confirmRetryFailedTasks() {
+  if (!invoke) return
+  let localIds: number[] = []
+  let localFailedTotal = 0
+  try {
+    const result = await invoke<TaskPage>('task_page', {
+      dataDir: await repositoryRoot(),
+      status: 'failed',
+      offset: 0,
+      limit: RETRY_FAILED_LIMIT,
+    })
+    localIds = (result.items ?? []).map((task) => task.id).slice(0, RETRY_FAILED_LIMIT)
+    localFailedTotal = Math.max(Number(result.total ?? 0), localIds.length)
+  } catch (error) {
+    showNotice(t('notice.localTaskActionFailed', { error: friendlyError(error) }))
+    return
+  }
+  const failedRemote = jobs.filter((job) => job.state === 'failed')
+  const remoteIds = failedRemote.slice(0, RETRY_FAILED_REMOTE_LIMIT).map((job) => job.id)
+  const failedTotal = localFailedTotal + failedRemote.length
+  if (localIds.length === 0 && remoteIds.length === 0) {
+    showNotice(t('taskCenter.noFailed'))
+    void loadTaskCenter(false)
+    return
+  }
+  openRiskDialog({
+    level: 'yellow',
+    title: t('taskCenter.retryAllConfirm.title'),
+    body: t('taskCenter.retryAllConfirm.body', { local: localIds.length, remote: remoteIds.length }),
+    action: t('taskCenter.retryAllConfirm.action'),
+    risk: t('taskCenter.retryAllConfirm.risk'),
+    onConfirm: () => void performRetryFailedTasks(localIds, remoteIds, failedTotal),
+  })
+}
+
+async function performRetryFailedTasks(localIds: number[], remoteIds: string[], failedTotal: number) {
+  if (!invoke) return
+  try {
+    const dataDir = await repositoryRoot()
+    let retried = 0
+    let lastError: unknown
+    for (const taskId of localIds) {
+      try {
+        await invoke('task_retry', { dataDir, taskId })
+        retried += 1
+      } catch (error) {
+        lastError = error
+      }
+    }
+    for (const jobId of remoteIds) {
+      try {
+        await invoke('remote_retry', { jobId })
+        retried += 1
+      } catch (error) {
+        lastError = error
+      }
+    }
+    if (retried === 0 && lastError !== undefined) {
+      showNotice(t('notice.localTaskActionFailed', { error: friendlyError(lastError) }))
+    } else if (retried < failedTotal) {
+      showNotice(t('taskCenter.retriedPartial', { done: retried, remaining: failedTotal - retried }))
+    } else {
+      showNotice(t('taskCenter.retriedCount', { count: retried }))
+    }
+    await Promise.all([loadTaskCenter(false), loadLocalCatalogue(true)])
+  } catch (error) {
+    showNotice(t('notice.localTaskActionFailed', { error: friendlyError(error) }))
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Trash page (shares rows with the recycle-bin dialog)
+// ---------------------------------------------------------------------------
+
+function trashRowsMarkup(entries: TrashEntry[], prefix: 'data-trash' | 'data-trash-page') {
+  return entries.map((entry) => {
+    const kind = entry.kind === 'directory' ? t('trash.kind.directory') : t('trash.kind.file')
+    const meta = [kind, entry.kind === 'file' ? formatBytes(entry.size) : null, t('trash.deletedAt', { time: formatTrashTime(entry.deleted_at) })].filter(Boolean).join(' · ')
+    return `<article class="trash-row" data-trash-id="${entry.id}">
+      <div class="trash-info"><strong>${escapeHtml(entry.name)}</strong><span>${escapeHtml(entry.original_path)}</span><em>${escapeHtml(meta)}</em></div>
+      <div class="trash-actions">
+        <button class="button secondary" type="button" ${prefix}-restore="${entry.id}">${escapeHtml(t('trash.restore'))}</button>
+        <button class="button secondary" type="button" ${prefix}-copy="${entry.id}">${escapeHtml(t('trash.restoreCopy'))}</button>
+        <button class="button danger" type="button" ${prefix}-delete="${entry.id}">${escapeHtml(t('trash.delete'))}</button>
+      </div>
+    </article>`
+  }).join('')
+}
+
+function renderTrashPage(entries: TrashEntry[] | null, fallbackText?: string) {
+  const panel = document.querySelector<HTMLElement>('[data-main-panel="trash"]')
+  if (!panel) return
+  const list = panel.querySelector<HTMLElement>('[data-trash-page-list]')
+  const emptyButton = panel.querySelector<HTMLButtonElement>('[data-trash-page-empty]')
+  if (entries === null) {
+    if (emptyButton) emptyButton.disabled = true
+    setText('[data-trash-page-summary]', fallbackText ?? t('trash.loading'))
+    if (list) {
+      const signature = `pending:${fallbackText ?? ''}`
+      if (signature !== trashPageSignature) {
+        list.innerHTML = `<p class="space-empty">${escapeHtml(fallbackText ?? t('trash.loading'))}</p>`
+        trashPageSignature = signature
+      }
+    }
+    return
+  }
+  if (emptyButton) emptyButton.disabled = entries.length === 0
+  setText('[data-trash-page-summary]', t('trash.pageSummary', { count: entries.length }))
+  if (!list) return
+  const signature = JSON.stringify(entries)
+  if (signature === trashPageSignature) return
+  list.innerHTML = entries.length === 0
+    ? `<p class="space-empty">${escapeHtml(t('trash.empty'))}</p>`
+    : trashRowsMarkup(entries, 'data-trash-page')
+  trashPageSignature = signature
 }
 
 // ---------------------------------------------------------------------------
@@ -2656,20 +3229,22 @@ function render() {
         <span class="mount-chip" data-mount-chip hidden></span>
         <button class="button secondary login-trigger" type="button" data-open-login hidden>${escapeHtml(t('topbar.login'))}</button>
         <div class="connection" data-connection><span class="connection-dot"></span><span data-connection-label>${escapeHtml(t('connection.unconfirmed'))}</span></div>
+        <a class="icon-button topbar-transfers-link" href="#transfers" aria-label="${escapeHtml(t('transfers.title'))}" title="${escapeHtml(t('transfers.title'))}">${icon('transfer')}</a>
         <button class="avatar" type="button" aria-label="${escapeHtml(t('topbar.accountMenu'))}">T</button>
       </header>
       <div class="workspace">
         <aside class="sidebar" aria-label="${escapeHtml(t('nav.primary'))}">
           <nav class="primary-nav">
-            <a class="nav-item active" href="#files" aria-current="page">${icon('files')}<span>${escapeHtml(t('nav.files'))}</span></a>
-            <a class="nav-item" href="#recent">${icon('clock')}<span>${escapeHtml(t('nav.recent'))}</span></a>
-            <a class="nav-item" href="#transfers">${icon('transfer')}<span>${escapeHtml(t('nav.transfers'))}</span><span class="nav-count" id="nav-task-count">0</span></a>
-            <a class="nav-item" href="#shared">${icon('users')}<span>${escapeHtml(t('nav.shared'))}</span></a>
+            <a class="nav-item active" href="#files" data-main-nav="files" aria-current="page">${icon('files')}<span>${escapeHtml(t('nav.files'))}</span></a>
+            <a class="nav-item" href="#task-center" data-main-nav="tasks">${icon('transfer')}<span>${escapeHtml(t('nav.tasks'))}</span><span class="nav-count" id="nav-task-count">0</span></a>
+            <a class="nav-item" href="#trash" data-main-nav="trash">${icon('trash')}<span>${escapeHtml(t('nav.trash'))}</span></a>
+            <a class="nav-item" href="#sync" data-main-nav="sync">${icon('download')}<span>${escapeHtml(t('nav.sync'))}</span></a>
           </nav>
           <nav class="secondary-nav" aria-label="${escapeHtml(t('nav.secondary'))}"><a class="nav-item" href="#settings">${icon('settings')}<span>${escapeHtml(t('nav.settings'))}</span></a></nav>
           <div class="storage-summary"><div class="storage-heading"><span>${escapeHtml(t('settings.cache.title'))}</span><strong data-storage-value>—</strong></div><div class="storage-track"><span data-storage-bar style="width:0%"></span></div><p data-storage-note>${escapeHtml(t('common.loading'))}</p></div>
         </aside>
         <main class="main-content" id="main-content">
+          <div class="main-panel" data-main-panel="files">
           <section class="account-banner dependency-banner" data-dependency-banner hidden aria-labelledby="dependency-banner-heading">
             <div class="dependency-banner-copy">
               <strong id="dependency-banner-heading" data-dependency-banner-title></strong>
@@ -2687,6 +3262,67 @@ function render() {
             <div class="toolbar"><div class="selection-label"><input type="checkbox" id="select-all" aria-label="${escapeHtml(t('table.selectAll'))}" /> <span id="selection-count">${escapeHtml(t('table.selected', { count: 0 }))}</span></div><div class="toolbar-actions"><button class="toolbar-button" type="button" id="sort-name">${escapeHtml(t('table.sortName'))} ${icon('chevron')}</button><button class="toolbar-icon active" type="button" aria-label="${escapeHtml(t('table.listView'))}">${icon('list')}</button><button class="toolbar-icon" type="button" aria-label="${escapeHtml(t('table.gridView'))}">${icon('grid')}</button></div></div>
             <div class="table-wrapper" tabindex="0" role="region" aria-labelledby="file-list-heading"><h2 id="file-list-heading" class="sr-only">${escapeHtml(t('table.caption'))}</h2><table><caption class="sr-only">${escapeHtml(t('table.caption'))}</caption><colgroup><col class="col-name" /><col class="col-modified" /><col class="col-size" /><col class="col-status" /><col class="col-action" /></colgroup><thead><tr><th scope="col">${escapeHtml(t('table.name'))}</th><th scope="col">${escapeHtml(t('table.modified'))}</th><th scope="col" class="numeric">${escapeHtml(t('table.size'))}</th><th scope="col">${escapeHtml(t('table.status'))}</th><th scope="col"><span class="sr-only">${escapeHtml(t('table.actions'))}</span></th></tr></thead><tbody>${renderRows()}</tbody></table></div>
             <div class="toolbar" data-pager hidden style="display:none;border-block-start:1px solid var(--border-soft)"><span class="selection-label" data-page-status aria-live="polite"></span><div class="toolbar-actions"><button class="button secondary" type="button" data-page-prev>${escapeHtml(t('pagination.prev'))}</button><button class="button secondary" type="button" data-page-next>${escapeHtml(t('pagination.next'))}</button></div></div>
+          </section>
+          </div>
+          <section class="main-panel task-center-panel" data-main-panel="tasks" hidden aria-labelledby="task-center-title">
+            <div class="page-heading task-center-heading">
+              <div><h1 id="task-center-title">${escapeHtml(t('taskCenter.title'))}</h1><p data-task-summary aria-live="polite">${escapeHtml(t('common.loading'))}</p></div>
+              <div class="heading-actions"><button class="button secondary" type="button" data-task-retry-failed disabled>${escapeHtml(t('taskCenter.retryFailed'))}</button><button class="button secondary" type="button" data-task-refresh>${escapeHtml(t('common.refresh'))}</button></div>
+            </div>
+            <section class="browser-panel task-center-panel-card" aria-label="${escapeHtml(t('taskCenter.title'))}">
+              <div class="toolbar task-filter-bar">
+                <div class="task-filter-group" role="group" aria-label="${escapeHtml(t('taskCenter.filterLabel'))}">
+                  ${TASK_STATUS_FILTERS.map((status) => `<button type="button" class="task-filter" data-task-status="${status}" aria-pressed="false">${escapeHtml(t(`taskCenter.filter.${status}` as Parameters<typeof t>[0]))} <span class="task-filter-count" data-task-filter-count="${status}">0</span></button>`).join('')}
+                </div>
+                <label class="task-source-filter"><span>${escapeHtml(t('taskCenter.sourceLabel'))}</span><select data-task-source aria-label="${escapeHtml(t('taskCenter.sourceLabel'))}"><option value="all">${escapeHtml(t('taskCenter.sourceAll'))}</option><option value="remote">${escapeHtml(t('taskCenter.sourceRemote'))}</option><option value="local">${escapeHtml(t('taskCenter.sourceLocal'))}</option></select></label>
+              </div>
+              <div class="task-center-body">
+                <div class="task-section" data-task-remote-section hidden>
+                  <div class="task-section-heading"><h2 class="task-section-title">${escapeHtml(t('taskCenter.remoteSection'))}</h2><span class="task-section-count" data-task-remote-count></span></div>
+                  <div class="task-remote-rows" data-task-remote-rows></div>
+                </div>
+                <div class="task-section" data-task-local-section>
+                  <div class="task-section-heading"><h2 class="task-section-title">${escapeHtml(t('taskCenter.localSection'))}</h2><span class="task-section-count" data-task-local-count></span></div>
+                  <ul class="task-center-list" data-task-local-list></ul>
+                  <div class="toolbar task-pager" data-task-pager hidden>
+                    <span class="selection-label" data-task-local-page-status aria-live="polite"></span>
+                    <div class="toolbar-actions"><button class="button secondary" type="button" data-task-local-prev>${escapeHtml(t('pagination.prev'))}</button><button class="button secondary" type="button" data-task-local-next>${escapeHtml(t('pagination.next'))}</button></div>
+                  </div>
+                </div>
+                <div class="task-empty" data-task-empty hidden></div>
+              </div>
+            </section>
+          </section>
+          <section class="main-panel trash-panel" data-main-panel="trash" hidden aria-labelledby="trash-page-title">
+            <div class="page-heading trash-page-heading">
+              <div><h1 id="trash-page-title">${escapeHtml(t('trash.pageTitle'))}</h1><p data-trash-page-summary aria-live="polite"></p></div>
+              <div class="heading-actions"><button class="button secondary" type="button" data-trash-page-refresh>${icon('refresh')}${escapeHtml(t('common.refresh'))}</button><button class="button danger" type="button" data-trash-page-empty disabled>${escapeHtml(t('trash.emptyAction'))}</button></div>
+            </div>
+            <section class="browser-panel trash-page-panel" aria-label="${escapeHtml(t('trash.pageTitle'))}">
+              <p class="trash-page-hint">${escapeHtml(t('trash.hint'))}</p>
+              <div class="trash-list trash-page-list" data-trash-page-list><p class="space-empty">${escapeHtml(t('trash.loading'))}</p></div>
+            </section>
+          </section>
+          <section class="main-panel sync-center-panel" data-main-panel="sync" hidden aria-labelledby="sync-center-title">
+            <div class="page-heading sync-center-heading">
+              <div><h1 id="sync-center-title">${escapeHtml(t('syncCenter.title'))}</h1><p data-sync-center-summary aria-live="polite">${escapeHtml(t('syncCenter.loading'))}</p></div>
+              <div class="heading-actions">
+                <button class="button secondary" type="button" data-sync-open-settings>${escapeHtml(t('syncCenter.openImports'))}</button>
+                <button class="button secondary" type="button" data-sync-refresh>${icon('refresh')}${escapeHtml(t('common.refresh'))}</button>
+                <button class="button primary" type="button" data-sync-new>${escapeHtml(t('syncCenter.newProfile'))}</button>
+              </div>
+            </div>
+            <section class="browser-panel sync-center-panel-card" aria-labelledby="sync-profiles-title">
+              <div class="sync-section-heading"><h2 id="sync-profiles-title">${escapeHtml(t('syncCenter.profilesTitle'))}</h2><span class="sync-section-count" data-sync-center-count></span></div>
+              <div class="trash-list sync-center-list" data-sync-center-list><p class="space-empty">${escapeHtml(t('settings.sync.loading'))}</p></div>
+            </section>
+            <section class="browser-panel sync-center-panel-card" data-sync-preview-panel hidden aria-labelledby="sync-preview-title"></section>
+            <section class="browser-panel sync-center-panel-card sync-conflict-panel" aria-labelledby="sync-conflict-title">
+              <div class="sync-section-heading"><h2 id="sync-conflict-title">${escapeHtml(t('syncCenter.conflictTitle'))}</h2><span class="sync-section-count" data-sync-conflict-count></span></div>
+              <div class="sync-conflict-pending" data-sync-conflict-pending><p class="space-empty">${escapeHtml(t('syncCenter.loading'))}</p></div>
+              <div class="sync-history-heading"><h3>${escapeHtml(t('syncCenter.conflictHistory'))}</h3></div>
+              <div class="trash-list sync-history-list" data-sync-conflict-history><p class="space-empty">${escapeHtml(t('syncCenter.loading'))}</p></div>
+            </section>
           </section>
         </main>
         <aside class="transfer-drawer" aria-labelledby="transfer-heading"><div class="drawer-heading"><div><h2 id="transfer-heading" tabindex="-1">${escapeHtml(t('transfers.title'))}</h2><p id="transfer-count">${escapeHtml(t('transfers.loading'))}</p></div><button class="icon-button" id="close-transfers" aria-label="${escapeHtml(t('transfers.close'))}">${icon('close')}</button></div><div class="transfer-body"><p class="drawer-empty">${escapeHtml(t('transfers.loading'))}</p></div></aside>
@@ -3260,6 +3896,15 @@ function render() {
   applySettingsValues()
   applyNetworkForm()
   updateTransfers()
+  // The shell is rebuilt from scratch (boot and locale/theme rerenders), so the
+  // inner list caches are reset before re-applying the current main page.
+  taskLocalSignature = ''
+  taskRemoteSignature = ''
+  taskEmptySignature = ''
+  trashPageSignature = ''
+  applyMainPageVisibility()
+  renderTaskCenter()
+  renderTrashPage(trashEntries)
 }
 
 function bindInteractions() {
@@ -3346,15 +3991,12 @@ function bindInteractions() {
     document.querySelector<HTMLAnchorElement>('a[href="#transfers"]')?.focus()
     showNotice(t('notice.panelHidden'))
   })
-  document.querySelector<HTMLAnchorElement>('a[href="#recent"]')?.addEventListener('click', (event) => {
-    event.preventDefault()
-    showNotice(t('notice.recentUnavailable'))
-  })
-  document.querySelector<HTMLAnchorElement>('a[href="#shared"]')?.addEventListener('click', (event) => {
-    event.preventDefault()
-    openSettingsDialog()
-    document.querySelector<HTMLElement>('#admin-user-id')?.focus()
-    showNotice(t('notice.sharedHint'))
+  document.querySelectorAll<HTMLAnchorElement>('[data-main-nav]').forEach((link) => {
+    link.addEventListener('click', (event) => {
+      event.preventDefault()
+      const page = link.dataset.mainNav
+      if (page === 'files' || page === 'tasks' || page === 'trash' || page === 'sync') switchMainPage(page)
+    })
   })
   document.querySelector<HTMLButtonElement>('.avatar')?.addEventListener('click', () => openSettingsDialog())
   document.querySelector<HTMLButtonElement>('[data-account-export]')?.addEventListener('click', () => void exportRecoveryFlow())
@@ -3365,6 +4007,12 @@ function bindInteractions() {
   const search = document.querySelector<HTMLInputElement>('#file-search')
   search?.addEventListener('input', () => {
     const query = search.value.trim()
+    // Global search belongs to the files page: return there synchronously so the
+    // existing directory/search logic below never competes with another page.
+    if (activeMainPage !== 'files') {
+      activeMainPage = 'files'
+      applyMainPageVisibility()
+    }
     window.clearTimeout(localSearchTimer)
     if (!invoke || activeSpaceId) {
       // Browser preview and remote spaces keep the original DOM row filter.
@@ -3455,6 +4103,147 @@ function bindInteractions() {
   })
   document.querySelector<HTMLButtonElement>('[aria-label="' + t('table.listView') + '"]')?.addEventListener('click', () => {
     showNotice(t('notice.listAlready'))
+  })
+  bindTaskCenterPanel()
+  bindTrashPanel()
+  bindSyncCenterPanel()
+}
+
+// Delegated handlers are attached once per shell render: task rows and trash rows
+// are replaced by background polling, so per-row listeners would be lost or
+// duplicated on every refresh.
+function bindTaskCenterPanel() {
+  const panel = document.querySelector<HTMLElement>('[data-main-panel="tasks"]')
+  if (!panel) return
+  panel.addEventListener('click', (event) => {
+    if (!(event.target instanceof Element)) return
+    const button = event.target.closest<HTMLButtonElement>('button')
+    if (!button || button.disabled || !panel.contains(button)) return
+    if (button.dataset.taskStatus !== undefined) {
+      setTaskStatusFilter(button.dataset.taskStatus as TaskStatusFilter)
+    } else if (button.dataset.taskLocalPrev !== undefined) {
+      stepTaskPage(-1)
+    } else if (button.dataset.taskLocalNext !== undefined) {
+      stepTaskPage(1)
+    } else if (button.dataset.taskRefresh !== undefined) {
+      void loadTaskCenter(false)
+    } else if (button.dataset.taskRetryFailed !== undefined) {
+      void confirmRetryFailedTasks()
+    } else if (button.dataset.localTaskStart !== undefined) {
+      void setLocalTaskCommand(button, 'task_start', Number(button.dataset.localTaskStart))
+    } else if (button.dataset.localTaskPause !== undefined) {
+      void setLocalTaskCommand(button, 'task_pause', Number(button.dataset.localTaskPause))
+    } else if (button.dataset.localTaskRetry !== undefined) {
+      void setLocalTaskCommand(button, 'task_retry', Number(button.dataset.localTaskRetry))
+    } else if (button.dataset.localTaskCancel !== undefined) {
+      requestCancelLocalTask(Number(button.dataset.localTaskCancel))
+    } else if (button.dataset.cancelJob !== undefined) {
+      requestCancelJob(button.dataset.cancelJob)
+    } else if (button.dataset.retryJob !== undefined) {
+      requestRetryJob(button.dataset.retryJob)
+    }
+  })
+  panel.addEventListener('change', (event) => {
+    const target = event.target
+    if (!(target instanceof HTMLSelectElement) || !target.matches('[data-task-source]')) return
+    const value = target.value
+    if (value === 'all' || value === 'remote' || value === 'local') setTaskSourceFilter(value)
+  })
+}
+
+function bindTrashPanel() {
+  const panel = document.querySelector<HTMLElement>('[data-main-panel="trash"]')
+  if (!panel) return
+  panel.addEventListener('click', (event) => {
+    if (!(event.target instanceof Element)) return
+    const button = event.target.closest<HTMLButtonElement>('button')
+    if (!button || button.disabled || !panel.contains(button)) return
+    if (button.dataset.trashPageRefresh !== undefined) {
+      void loadTrash()
+      return
+    }
+    if (button.dataset.trashPageEmpty !== undefined) {
+      confirmEmptyTrash()
+      return
+    }
+    const entries = trashEntries ?? []
+    const restoreId = button.dataset.trashPageRestore
+    if (restoreId !== undefined) {
+      const entry = entries.find((item) => item.id === Number(restoreId))
+      if (entry) void restoreTrashEntry(entry)
+      return
+    }
+    const copyId = button.dataset.trashPageCopy
+    if (copyId !== undefined) {
+      const entry = entries.find((item) => item.id === Number(copyId))
+      if (entry) confirmRestoreTrashCopy(entry)
+      return
+    }
+    const deleteId = button.dataset.trashPageDelete
+    if (deleteId !== undefined) {
+      const entry = entries.find((item) => item.id === Number(deleteId))
+      if (entry) confirmDeleteTrashEntry(entry)
+    }
+  })
+}
+
+function bindSyncCenterPanel() {
+  const panel = document.querySelector<HTMLElement>('[data-main-panel="sync"]')
+  if (!panel) return
+  panel.addEventListener('click', (event) => {
+    if (!(event.target instanceof Element)) return
+    const button = event.target.closest<HTMLButtonElement>('button')
+    if (!button || button.disabled || !panel.contains(button)) return
+    if (button.dataset.syncRefresh !== undefined) {
+      void loadSyncCenter()
+      return
+    }
+    if (button.dataset.syncOpenSettings !== undefined) {
+      openSettingsDialog()
+      document.querySelector<HTMLButtonElement>('#settings-dialog [data-settings-jump="settings-imports"]')?.click()
+      return
+    }
+    if (button.dataset.syncNew !== undefined) {
+      openSyncDialog()
+      return
+    }
+    const findProfile = (id?: string) => id !== undefined ? syncProfiles.find((item) => item.id === Number(id)) : undefined
+    const previewProfile = findProfile(button.dataset.syncPreview)
+    if (previewProfile) {
+      void previewSyncProfile(previewProfile)
+      return
+    }
+    const runsProfile = findProfile(button.dataset.syncRuns)
+    if (runsProfile) {
+      openSyncRuns(runsProfile)
+      return
+    }
+    const editProfile = findProfile(button.dataset.syncEdit)
+    if (editProfile) {
+      openSyncDialog(editProfile)
+      return
+    }
+    const deleteProfile = findProfile(button.dataset.syncDelete)
+    if (deleteProfile) {
+      confirmDeleteSyncProfile(deleteProfile)
+      return
+    }
+    if (button.dataset.syncPreviewRun !== undefined) {
+      confirmSyncPreviewRun()
+      return
+    }
+    if (button.dataset.syncPreviewClose !== undefined) {
+      closeSyncPreview()
+      return
+    }
+    if (button.dataset.syncResolveResolution !== undefined) {
+      const profileId = Number(button.dataset.syncResolveProfile)
+      const relativePath = button.dataset.syncResolvePath ?? ''
+      const raw = button.dataset.syncResolveResolution
+      if (Number.isFinite(profileId) && relativePath !== '' && (raw === 'keep_local' || raw === 'keep_remote' || raw === 'both')) {
+        void resolveSyncConflict(profileId, relativePath, raw)
+      }
+    }
   })
 }
 
@@ -4033,6 +4822,7 @@ async function loadSyncProfiles() {
 function renderSyncProfiles(profiles: SyncProfile[]) {
   const list = document.querySelector<HTMLElement>('[data-sync-list]')
   if (!list) return
+  renderSyncCenterProfiles(profiles)
   if (profiles.length === 0) {
     list.innerHTML = `<p class="space-empty">${escapeHtml(t('settings.sync.empty'))}</p>`
     return
@@ -4193,34 +4983,22 @@ function confirmRunSync(profile: SyncProfile) {
     showNotice(t('notice.actionUnavailable'))
     return
   }
-  if (isMounted()) {
-    showNotice(t('notice.mountBlocksWrites'))
-    return
-  }
-  if (!desktopStatus.session?.credentials_loaded) {
-    showNotice(t('login.requiredForAction'))
-    openLoginDialog()
-    return
-  }
-  const canDelete = profile.allow_delete && profile.mode !== 'backup'
-  openRiskDialog({
-    level: canDelete ? 'red' : 'yellow',
-    title: t('risk.syncRun.title'),
-    body: t(canDelete ? 'risk.syncRun.bodyDelete' : 'risk.syncRun.bodySafe'),
-    action: t('risk.syncRun.action'),
-    risk: t(canDelete ? 'risk.syncRun.levelDelete' : 'risk.syncRun.levelSafe'),
-    onConfirm: () => void startSyncRun(profile),
-  })
+  // All manual sync execution paths go through the plan preview first.
+  document.querySelector<HTMLDialogElement>('#settings-dialog')?.close()
+  switchMainPage('sync')
+  void previewSyncProfile(profile)
 }
 
-async function startSyncRun(profile: SyncProfile) {
+async function startSyncRun(profile: SyncProfile, forceMassDelete = false) {
   if (!invoke) return
   try {
     await invoke('sync_run_start', {
       dataDir: await repositoryRoot(),
       profile_id: profile.id,
-      force_mass_delete: false,
+      force_mass_delete: forceMassDelete,
     })
+    syncPreview = null
+    renderSyncPreview()
     showNotice(t('settings.sync.runQueued', { name: profile.name }))
     await loadJobs()
   } catch (error) {
@@ -4304,6 +5082,319 @@ async function toggleSyncRunEntries(runId: number) {
   } catch (error) {
     target.innerHTML = `<p class="settings-hint">${escapeHtml(friendlyError(error))}</p>`
     target.hidden = false
+  }
+}
+
+function syncActionLabel(action: SyncDiffEntry['action']) {
+  return t(`settings.sync.action.${action}` as Parameters<typeof t>[0])
+}
+
+function syncDiffStatusLabel(status: string) {
+  const key = `settings.sync.diffStatus.${status}` as Parameters<typeof t>[0]
+  const label = t(key)
+  return label === key ? status : label
+}
+
+function syncReasonLabel(reason: string) {
+  const key = `syncCenter.reason.${reason}` as Parameters<typeof t>[0]
+  const label = t(key)
+  return label === key ? reason : label
+}
+
+function syncResolutionLabel(resolution: SyncConflictResolutionValue) {
+  return t(`syncCenter.resolution.${resolution}` as Parameters<typeof t>[0])
+}
+
+async function loadSyncCenter() {
+  const list = document.querySelector<HTMLElement>('[data-sync-center-list]')
+  if (!invoke) {
+    if (list) list.innerHTML = `<p class="space-empty">${escapeHtml(t('notice.actionUnavailable'))}</p>`
+    setText('[data-sync-center-summary]', t('notice.actionUnavailable'))
+    return
+  }
+  try {
+    const dataDir = await repositoryRoot()
+    const [profiles, conflicts] = await Promise.all([
+      invoke<SyncProfile[]>('sync_profiles', { dataDir }),
+      invoke<SyncConflictCenter>('sync_conflict_center', { dataDir }),
+    ])
+    syncProfiles = profiles
+    syncConflictCenter = conflicts ?? { pending: [], history: [] }
+    renderSyncCenterProfiles(profiles)
+    renderSyncConflictCenter()
+    if (syncPreview) renderSyncPreview()
+    setText('[data-sync-center-summary]', t('syncCenter.summary', {
+      profiles: profiles.length,
+      conflicts: syncConflictCenter.pending.length,
+    }))
+  } catch (error) {
+    if (list) list.innerHTML = `<p class="space-empty">${escapeHtml(friendlyError(error))}</p>`
+    setText('[data-sync-center-summary]', friendlyError(error))
+  }
+}
+
+function renderSyncCenterProfiles(profiles: SyncProfile[]) {
+  const list = document.querySelector<HTMLElement>('[data-sync-center-list]')
+  if (!list) return
+  setText('[data-sync-center-count]', String(profiles.length))
+  if (profiles.length === 0) {
+    list.innerHTML = `<div class="sync-profile-empty"><p class="space-empty">${escapeHtml(t('settings.sync.empty'))}</p><button class="button primary" type="button" data-sync-new>${escapeHtml(t('syncCenter.newProfile'))}</button></div>`
+    return
+  }
+  list.innerHTML = profiles.map((profile) => {
+    const enabled = profile.enabled ? t('settings.sync.enabledLabel') : t('settings.sync.disabledLabel')
+    const last = profile.last_status && profile.last_run_at
+      ? ` · ${t('settings.sync.lastRun', { status: syncStatusLabel(profile.last_status), time: formatTrashTime(profile.last_run_at) })}`
+      : ''
+    const deleteLabel = profile.allow_delete ? ` · ${t('settings.sync.allowDelete')}` : ''
+    return `<article class="trash-row sync-profile-row" data-sync-profile-id="${profile.id}">
+      <div class="trash-info"><strong>${escapeHtml(profile.name)}</strong><span>${escapeHtml(profile.local_root)} → ${escapeHtml(profile.destination_root)}</span><em>${escapeHtml(`${syncModeLabel(profile.mode)} · ${enabled}${deleteLabel}${last}`)}</em></div>
+      <div class="trash-actions">
+        <button class="button primary" type="button" data-sync-preview="${profile.id}">${escapeHtml(t('syncCenter.preview'))}</button>
+        <button class="button secondary" type="button" data-sync-runs="${profile.id}">${escapeHtml(t('settings.sync.runs'))}</button>
+        <button class="button secondary" type="button" data-sync-edit="${profile.id}">${escapeHtml(t('settings.sync.edit'))}</button>
+        <button class="button danger" type="button" data-sync-delete="${profile.id}">${escapeHtml(t('settings.sync.delete'))}</button>
+      </div>
+    </article>`
+  }).join('')
+}
+
+function renderSyncPreview() {
+  const panel = document.querySelector<HTMLElement>('[data-sync-preview-panel]')
+  if (!panel) return
+  if (!syncPreview) {
+    panel.hidden = true
+    panel.innerHTML = ''
+    return
+  }
+  const { profileId, plan } = syncPreview
+  const profile = syncProfiles.find((item) => item.id === profileId)
+  const name = profile?.name ?? `#${profileId}`
+  const counts: Record<SyncDiffEntry['action'], number> = {
+    upload: 0,
+    download: 0,
+    delete_remote: 0,
+    delete_local: 0,
+    conflict: 0,
+    skip: 0,
+  }
+  let totalBytes = 0
+  for (const entry of plan.entries) {
+    counts[entry.action] += 1
+    if (entry.size) totalBytes += entry.size
+  }
+  const deleteCount = counts.delete_remote + counts.delete_local
+  const needsConfirmation = plan.run.status === 'needs_confirmation'
+  const empty = plan.entries.length === 0
+  panel.hidden = false
+  const countOrder: SyncDiffEntry['action'][] = ['upload', 'download', 'delete_remote', 'delete_local', 'conflict', 'skip']
+  const banners = [
+    needsConfirmation ? `<div class="sync-plan-banner is-danger" data-sync-mass-delete-warning role="alert">${escapeHtml(t('syncCenter.bulkDeleteRisk'))}</div>` : '',
+    !needsConfirmation && deleteCount > 0 ? `<div class="sync-plan-banner is-warning" data-sync-delete-warning role="status">${escapeHtml(t('syncCenter.deleteWarning'))}</div>` : '',
+  ].join('')
+  const rows = empty
+    ? `<p class="sync-empty-plan" data-sync-empty-plan>${escapeHtml(t('syncCenter.emptyPlan'))}</p>`
+    : `<ul class="sync-plan-entries">${plan.entries.map((entry) => {
+        const statusClass = entry.status === 'failed' ? 'failed' : entry.status === 'done' ? 'completed' : entry.action === 'conflict' ? 'paused' : 'queued'
+        let resolutionLine = ''
+        if (entry.action === 'conflict') {
+          const pending = syncConflictCenter.pending.find((item) => item.profile_id === profileId && item.entry.relative_path.toLowerCase() === entry.relative_path.toLowerCase())
+          const chosen = pending?.resolution ? syncResolutionLabel(pending.resolution) : t('syncCenter.resolutionUnset')
+          resolutionLine = `<span class="sync-entry-resolution" data-entry-resolution>${escapeHtml(t('syncCenter.conflictResolution', { resolution: chosen }))}</span>`
+        }
+        const meta = [
+          syncReasonLabel(entry.reason),
+          entry.size != null ? formatBytes(entry.size) : '',
+          syncDiffStatusLabel(entry.status),
+        ].filter(Boolean).join(' · ')
+        return `<li class="sync-plan-entry" data-sync-entry-action="${entry.action}" data-sync-entry-path="${escapeHtml(entry.relative_path)}">
+          <div class="sync-plan-entry-head"><span class="task-kind" data-kind="${entry.action}">${escapeHtml(syncActionLabel(entry.action))}</span><strong class="sync-entry-path">${escapeHtml(entry.relative_path)}</strong><span class="task-status-pill" data-state="${statusClass}">${escapeHtml(syncDiffStatusLabel(entry.status))}</span></div>
+          <div class="sync-plan-entry-meta">${escapeHtml(meta)}</div>
+          ${resolutionLine}
+          ${entry.error ? `<p class="job-error">${escapeHtml(entry.error)}</p>` : ''}
+        </li>`
+      }).join('')}</ul>`
+  panel.innerHTML = `
+    <div class="sync-preview-heading">
+      <div><span class="eyebrow">${escapeHtml(t('syncCenter.planTitle'))}</span><h2 id="sync-preview-title">${escapeHtml(name)}</h2><p class="sync-preview-sub">#${plan.run.id} · ${escapeHtml(formatTrashTime(plan.run.planned_at))}${profile ? ` · ${escapeHtml(syncModeLabel(profile.mode))}` : ''}</p></div>
+      <div class="sync-preview-tools"><span class="task-status-pill" data-state="${needsConfirmation ? 'paused' : 'queued'}">${escapeHtml(syncStatusLabel(plan.run.status))}</span><button class="icon-button" type="button" data-sync-preview-close aria-label="${escapeHtml(t('syncCenter.closePreview'))}">${icon('close')}</button></div>
+    </div>
+    <div class="sync-plan-counts" aria-label="${escapeHtml(t('syncCenter.planTitle'))}">
+      ${countOrder.map((kind) => `<span class="sync-count-chip" data-sync-count-kind="${kind}">${escapeHtml(t(`syncCenter.count.${kind}` as Parameters<typeof t>[0]))} <strong>${counts[kind]}</strong></span>`).join('')}
+      <span class="sync-total-bytes">${escapeHtml(t('syncCenter.totalBytes', { bytes: formatBytes(totalBytes) }))}</span>
+    </div>
+    ${banners}
+    ${rows}
+    <div class="sync-preview-actions">
+      <button class="button secondary" type="button" data-sync-preview-close>${escapeHtml(t('syncCenter.closePreview'))}</button>
+      <button class="button ${deleteCount > 0 ? 'danger' : 'primary'}" type="button" data-sync-preview-run ${empty ? 'disabled' : ''}>${escapeHtml(t('syncCenter.execute'))}</button>
+    </div>`
+}
+
+async function previewSyncProfile(profile: SyncProfile) {
+  if (!invoke) {
+    showNotice(t('notice.actionUnavailable'))
+    return
+  }
+  try {
+    const dataDir = await repositoryRoot()
+    const plan = await invoke<SyncPlan>('sync_plan', { dataDir, profile_id: profile.id, force_mass_delete: false })
+    syncPreview = { profileId: profile.id, plan }
+    syncConflictCenter = await invoke<SyncConflictCenter>('sync_conflict_center', { dataDir }) ?? { pending: [], history: [] }
+    renderSyncConflictCenter()
+    renderSyncPreview()
+  } catch (error) {
+    showNotice(t('syncCenter.planFailed', { error: friendlyError(error) }))
+  }
+}
+
+function closeSyncPreview() {
+  syncPreview = null
+  renderSyncPreview()
+}
+
+function confirmSyncPreviewRun() {
+  if (!syncPreview || !invoke) return
+  if (isMounted()) {
+    showNotice(t('notice.mountBlocksWrites'))
+    return
+  }
+  if (!desktopStatus.session?.credentials_loaded) {
+    showNotice(t('login.requiredForAction'))
+    openLoginDialog()
+    return
+  }
+  const { profileId, plan } = syncPreview
+  const profile = syncProfiles.find((item) => item.id === profileId)
+  if (!profile) {
+    showNotice(t('syncCenter.planFailed', { error: profileId }))
+    return
+  }
+  if (plan.entries.length === 0) {
+    showNotice(t('syncCenter.nothingToRun'))
+    return
+  }
+  const needsConfirmation = plan.run.status === 'needs_confirmation'
+  const hasDeletes = plan.run.deletes_remote > 0 || plan.run.deletes_local > 0
+  openRiskDialog({
+    level: needsConfirmation || hasDeletes ? 'red' : 'yellow',
+    title: t('risk.syncRun.title'),
+    body: t(needsConfirmation ? 'syncCenter.bulkDeleteRisk' : hasDeletes ? 'risk.syncRun.bodyDelete' : 'risk.syncRun.bodySafe'),
+    action: t('risk.syncRun.action'),
+    risk: t(needsConfirmation ? 'syncCenter.bulkDeleteRisk' : hasDeletes ? 'risk.syncRun.levelDelete' : 'risk.syncRun.levelSafe'),
+    acknowledge: needsConfirmation || hasDeletes || undefined,
+    onConfirm: () => void startSyncRun(profile, needsConfirmation),
+  })
+}
+
+function renderSyncConflictCenter() {
+  const pendingHost = document.querySelector<HTMLElement>('[data-sync-conflict-pending]')
+  const historyHost = document.querySelector<HTMLElement>('[data-sync-conflict-history]')
+  if (!pendingHost || !historyHost) return
+  const { pending, history } = syncConflictCenter
+  setText('[data-sync-conflict-count]', t('syncCenter.conflictCount', { pending: pending.length, history: history.length }))
+  if (pending.length === 0) {
+    pendingHost.innerHTML = `<p class="space-empty">${escapeHtml(t('syncCenter.conflictEmpty'))}</p>`
+  } else {
+    pendingHost.innerHTML = pending.map((item) => {
+      const entry = item.entry
+      const selected = item.resolution ?? 'both'
+      const badgeResolution = item.resolution ? syncResolutionLabel(item.resolution) : t('syncCenter.resolutionUnset')
+      const localTime = item.local_modified_at ? formatTrashTime(item.local_modified_at) : t('syncCenter.unknown')
+      const versionText = item.remote_version != null ? t('syncCenter.version', { version: item.remote_version }) : ''
+      const button = (value: SyncConflictResolutionValue, label: string) =>
+        `<button class="button ${value === selected ? 'primary' : 'secondary'}" type="button" data-sync-resolve-profile="${item.profile_id}" data-sync-resolve-path="${escapeHtml(entry.relative_path)}" data-sync-resolve-resolution="${value}" aria-pressed="${value === selected}">${escapeHtml(label)}</button>`
+      return `<article class="sync-conflict-item" data-conflict-path="${escapeHtml(entry.relative_path)}" data-conflict-profile="${item.profile_id}">
+        <div class="sync-conflict-head">
+          <div><strong>${escapeHtml(entry.relative_path)}</strong><span>${escapeHtml(`${item.profile_name} · ${syncReasonLabel(entry.reason)}`)}</span></div>
+          <span class="task-status-pill" data-state="paused">${escapeHtml(t('syncCenter.conflictResolution', { resolution: badgeResolution }))}</span>
+        </div>
+        <div class="sync-conflict-versions">
+          <div class="sync-version">
+            <h4>${escapeHtml(t('syncCenter.localVersion'))}</h4>
+            <dl class="sync-version-fields">
+              <dt>${escapeHtml(t('syncCenter.source'))}</dt><dd>${escapeHtml(entry.local_path ?? t('syncCenter.unknown'))}</dd>
+              <dt>${escapeHtml(t('syncCenter.time'))}</dt><dd>${escapeHtml(localTime)}</dd>
+              <dt>${escapeHtml(t('syncCenter.size'))}</dt><dd>${escapeHtml(entry.size != null ? formatBytes(entry.size) : t('syncCenter.unknown'))}</dd>
+              <dt>${escapeHtml(t('syncCenter.sha256'))}</dt><dd><code>${escapeHtml(entry.local_sha256 ?? t('syncCenter.unknown'))}</code></dd>
+            </dl>
+          </div>
+          <div class="sync-version">
+            <h4>${escapeHtml(versionText || t('syncCenter.remoteVersionTitle'))}</h4>
+            <dl class="sync-version-fields">
+              <dt>${escapeHtml(t('syncCenter.source'))}</dt><dd>${escapeHtml(entry.remote_path ?? t('syncCenter.unknown'))}</dd>
+              <dt>${escapeHtml(t('syncCenter.time'))}</dt><dd>${escapeHtml(formatTrashTime(item.planned_at))}</dd>
+              <dt>${escapeHtml(t('syncCenter.size'))}</dt><dd>${escapeHtml(t('syncCenter.unknown'))}</dd>
+              <dt>${escapeHtml(t('syncCenter.sha256'))}</dt><dd><code>${escapeHtml(entry.remote_sha256 ?? t('syncCenter.unknown'))}</code></dd>
+            </dl>
+          </div>
+        </div>
+        <div class="sync-conflict-actions" role="group" aria-label="${escapeHtml(t('syncCenter.actionGroup'))}">
+          ${button('keep_local', t('syncCenter.resolution.keep_local'))}
+          ${button('keep_remote', t('syncCenter.resolution.keep_remote'))}
+          ${button('both', t('syncCenter.resolution.both'))}
+        </div>
+      </article>`
+    }).join('')
+  }
+  if (history.length === 0) {
+    historyHost.innerHTML = `<p class="space-empty">${escapeHtml(t('syncCenter.historyEmpty'))}</p>`
+    return
+  }
+  historyHost.innerHTML = history.map((item) => {
+    let detailText = ''
+    try {
+      const parsed = JSON.parse(item.details) as Record<string, unknown>
+      if (item.kind === 'conflict_kept_both' && typeof parsed.conflict_path === 'string') {
+        detailText = t('syncCenter.historyKeepBothDetail', { path: parsed.conflict_path })
+      } else if (item.kind === 'conflict_resolved') {
+        const resolution = parsed.resolution === 'keep_remote' ? t('syncCenter.resolution.keep_remote') : parsed.resolution === 'keep_local' ? t('syncCenter.resolution.keep_local') : item.details
+        detailText = t('syncCenter.historyResolvedDetail', { resolution })
+      }
+    } catch {
+      detailText = item.details
+    }
+    if (!detailText) detailText = item.kind === 'content_auto_merged' ? t('syncCenter.historyAutoMergedDetail') : item.details
+    const kindKey = item.kind === 'conflict_kept_both'
+      ? 'syncCenter.history.keep_both'
+      : item.kind === 'content_auto_merged'
+        ? 'syncCenter.history.content_auto_merged'
+        : 'syncCenter.history.conflict_resolved'
+    const label = t(kindKey)
+    const runText = item.run_id != null ? ` · #${item.run_id}` : ''
+    return `<article class="trash-row sync-history-row" data-history-kind="${escapeHtml(item.kind)}"><div class="trash-info"><strong>${escapeHtml(item.relative_path ?? item.profile_name)} · ${escapeHtml(label)}</strong><span>${escapeHtml(item.profile_name)} · ${escapeHtml(formatTrashTime(item.created_at))}${escapeHtml(runText)}</span><em>${escapeHtml(detailText)}</em></div></article>`
+  }).join('')
+}
+
+async function resolveSyncConflict(profileId: number, relativePath: string, resolution: SyncConflictResolutionValue) {
+  if (!invoke) {
+    showNotice(t('notice.actionUnavailable'))
+    return
+  }
+  try {
+    const dataDir = await repositoryRoot()
+    await invoke('sync_conflict_resolve', {
+      dataDir,
+      profile_id: profileId,
+      relative_path: relativePath,
+      resolution,
+    })
+    const nextPlan = syncPreview && syncPreview.profileId === profileId
+      ? await invoke<SyncPlan>('sync_plan', { dataDir, profile_id: profileId, force_mass_delete: false })
+      : null
+    syncConflictCenter = await invoke<SyncConflictCenter>('sync_conflict_center', { dataDir }) ?? { pending: [], history: [] }
+    if (nextPlan) {
+      syncPreview = { profileId, plan: nextPlan }
+      renderSyncPreview()
+    }
+    renderSyncConflictCenter()
+    setText('[data-sync-center-summary]', t('syncCenter.summary', {
+      profiles: syncProfiles.length,
+      conflicts: syncConflictCenter.pending.length,
+    }))
+    showNotice(t('syncCenter.resolutionSaved'))
+  } catch (error) {
+    showNotice(t('notice.syncActionFailed', { error: friendlyError(error) }))
   }
 }
 
@@ -4518,17 +5609,26 @@ function formatTrashTime(seconds: number) {
 }
 
 async function loadTrash() {
-  const list = document.querySelector<HTMLElement>('[data-trash-list]')
-  if (!list) return
+  const dialogList = document.querySelector<HTMLElement>('[data-trash-list]')
+  const pageList = document.querySelector<HTMLElement>('[data-trash-page-list]')
+  if (!dialogList && !pageList) return
   if (!invoke) {
-    list.innerHTML = `<p class="space-empty">${escapeHtml(t('notice.actionUnavailable'))}</p>`
+    trashEntries = null
+    const message = t('notice.actionUnavailable')
+    if (dialogList) dialogList.innerHTML = `<p class="space-empty">${escapeHtml(message)}</p>`
+    renderTrashPage(null, message)
     return
   }
   try {
     const entries = await invoke<TrashEntry[]>('trash_list', { dataDir: await repositoryRoot() })
+    trashEntries = entries
     renderTrash(entries)
+    renderTrashPage(entries)
   } catch (error) {
-    list.innerHTML = `<p class="space-empty">${escapeHtml(t('notice.trashLoadFailed', { error: friendlyError(error) }))}</p>`
+    trashEntries = null
+    const message = t('notice.trashLoadFailed', { error: friendlyError(error) })
+    if (dialogList) dialogList.innerHTML = `<p class="space-empty">${escapeHtml(message)}</p>`
+    renderTrashPage(null, message)
   }
 }
 
@@ -4541,18 +5641,7 @@ function renderTrash(entries: TrashEntry[]) {
     list.innerHTML = `<p class="space-empty">${escapeHtml(t('trash.empty'))}</p>`
     return
   }
-  list.innerHTML = entries.map((entry) => {
-    const kind = entry.kind === 'directory' ? t('trash.kind.directory') : t('trash.kind.file')
-    const meta = [kind, entry.kind === 'file' ? formatBytes(entry.size) : null, t('trash.deletedAt', { time: formatTrashTime(entry.deleted_at) })].filter(Boolean).join(' · ')
-    return `<article class="trash-row" data-trash-id="${entry.id}">
-      <div class="trash-info"><strong>${escapeHtml(entry.name)}</strong><span>${escapeHtml(entry.original_path)}</span><em>${escapeHtml(meta)}</em></div>
-      <div class="trash-actions">
-        <button class="button secondary" type="button" data-trash-restore="${entry.id}">${escapeHtml(t('trash.restore'))}</button>
-        <button class="button secondary" type="button" data-trash-copy="${entry.id}">${escapeHtml(t('trash.restoreCopy'))}</button>
-        <button class="button danger" type="button" data-trash-delete="${entry.id}">${escapeHtml(t('trash.delete'))}</button>
-      </div>
-    </article>`
-  }).join('')
+  list.innerHTML = trashRowsMarkup(entries, 'data-trash')
   list.querySelectorAll<HTMLButtonElement>('[data-trash-restore]').forEach((button) => button.addEventListener('click', () => {
     const id = Number(button.dataset.trashRestore)
     const entry = entries.find((item) => item.id === id)
@@ -4646,6 +5735,9 @@ function startPolling() {
   window.setInterval(() => {
     if (document.hidden) return
     void loadJobs()
+    // Task Center polls its own SQLite page; unchanged data is skipped by the
+    // render signature, so this never rebuilds rows or steals focus needlessly.
+    if (activeMainPage === 'tasks') void loadTaskCenter(true)
     statusPollCounter += 1
     if (statusPollCounter % 5 === 0) void loadDesktopStatus()
   }, 900)

@@ -420,6 +420,11 @@ struct MountInfo {
     stop: Arc<AtomicBool>,
 }
 
+struct LocalRunControl {
+    pause: AtomicBool,
+    cancel: AtomicBool,
+}
+
 struct AppState {
     credentials: Mutex<Option<StoredCredentials>>,
     login: Mutex<Option<LoginControl>>,
@@ -427,6 +432,7 @@ struct AppState {
     mount: Mutex<Option<MountInfo>>,
     ui: Mutex<UiSettings>,
     vault_key: Mutex<Option<[u8; 32]>>,
+    local_runs: Mutex<HashMap<i64, Arc<LocalRunControl>>>,
 }
 
 // ---------------------------------------------------------------------------
@@ -1719,6 +1725,169 @@ fn sync_run_entries(
     .map_err(|error| error.to_string())
 }
 
+#[derive(Serialize)]
+struct PendingSyncConflict {
+    profile_id: i64,
+    profile_name: String,
+    profile_mode: tele_drive_core::SyncMode,
+    run_id: i64,
+    planned_at: u64,
+    entry: tele_drive_core::SyncDiffEntry,
+    resolution: Option<tele_drive_core::SyncConflictResolution>,
+    local_modified_at: Option<u64>,
+    remote_version: Option<u64>,
+}
+
+#[derive(Serialize)]
+struct SyncConflictHistoryItem {
+    id: i64,
+    profile_id: i64,
+    profile_name: String,
+    kind: String,
+    relative_path: Option<String>,
+    run_id: Option<i64>,
+    details: String,
+    created_at: u64,
+}
+
+/// Pending two-way conflicts from the latest unexecuted plan per profile plus
+/// recorded conflict resolution history.
+#[tauri::command]
+fn sync_conflict_center(
+    data_dir: Option<String>,
+    app: tauri::AppHandle,
+) -> Result<serde_json::Value, String> {
+    let root = repository_root(data_dir, &app);
+    let engine = open_engine(&root)?;
+    let profiles = engine.sync_profiles().map_err(|error| error.to_string())?;
+    let mut pending = Vec::new();
+    let mut history = Vec::new();
+    for profile in &profiles {
+        let resolutions = engine
+            .sync_conflict_resolutions(profile.id)
+            .map_err(|error| error.to_string())?;
+        let runs = engine
+            .sync_runs(Some(profile.id))
+            .map_err(|error| error.to_string())?;
+        if let Some(run) = runs.iter().find(|run| {
+            matches!(
+                run.status,
+                tele_drive_core::SyncRunStatus::Planned
+                    | tele_drive_core::SyncRunStatus::NeedsConfirmation
+                    | tele_drive_core::SyncRunStatus::Running
+            )
+        }) {
+            let entries = engine
+                .sync_run_diffs(run.id)
+                .map_err(|error| error.to_string())?;
+            let versions = engine
+                .latest_remote_versions()
+                .map_err(|error| error.to_string())?;
+            for entry in entries.into_iter().filter(|entry| {
+                entry.action == tele_drive_core::SyncDiffAction::Conflict
+                    && matches!(
+                        entry.status,
+                        tele_drive_core::SyncDiffStatus::Planned
+                            | tele_drive_core::SyncDiffStatus::Running
+                    )
+            }) {
+                let resolution = resolutions
+                    .iter()
+                    .find(|item| {
+                        item.relative_path
+                            .eq_ignore_ascii_case(&entry.relative_path)
+                    })
+                    .map(|item| item.resolution);
+                let local_modified_at = entry
+                    .local_path
+                    .as_deref()
+                    .and_then(|path| std::fs::metadata(path).ok())
+                    .and_then(|metadata| metadata.modified().ok())
+                    .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+                    .map(|duration| duration.as_secs());
+                let remote_version = entry.remote_content_sha256.as_deref().and_then(|sha| {
+                    entry.remote_path.as_deref().and_then(|path| {
+                        versions
+                            .iter()
+                            .find(|version| {
+                                version.path.eq_ignore_ascii_case(path)
+                                    && version.content_sha256 == sha
+                            })
+                            .map(|version| version.version)
+                    })
+                });
+                pending.push(PendingSyncConflict {
+                    profile_id: profile.id,
+                    profile_name: profile.name.clone(),
+                    profile_mode: profile.mode,
+                    run_id: run.id,
+                    planned_at: run.planned_at,
+                    entry,
+                    resolution,
+                    local_modified_at,
+                    remote_version,
+                });
+            }
+        }
+        for event in engine
+            .sync_events(profile.id, 0)
+            .map_err(|error| error.to_string())?
+        {
+            if matches!(
+                event.kind.as_str(),
+                "conflict_kept_both" | "conflict_resolved" | "content_auto_merged"
+            ) {
+                history.push(SyncConflictHistoryItem {
+                    id: event.id,
+                    profile_id: profile.id,
+                    profile_name: profile.name.clone(),
+                    kind: event.kind,
+                    relative_path: event.relative_path,
+                    run_id: event.run_id,
+                    details: event.details,
+                    created_at: event.created_at,
+                });
+            }
+        }
+    }
+    history.sort_by(|left, right| {
+        right
+            .created_at
+            .cmp(&left.created_at)
+            .then_with(|| right.id.cmp(&left.id))
+    });
+    history.truncate(200);
+    Ok(json!({"pending": pending, "history": history}))
+}
+
+/// Persist or clear the manual resolution for a pending conflict.
+#[tauri::command]
+fn sync_conflict_resolve(
+    data_dir: Option<String>,
+    app: tauri::AppHandle,
+    profile_id: i64,
+    relative_path: String,
+    resolution: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let root = repository_root(data_dir, &app);
+    let mut engine = open_engine(&root)?;
+    let parsed = match resolution.as_deref() {
+        None | Some("both") => None,
+        Some("keep_local") => Some(tele_drive_core::SyncConflictResolution::KeepLocal),
+        Some("keep_remote") => Some(tele_drive_core::SyncConflictResolution::KeepRemote),
+        Some(_) => return Err("invalid conflict resolution".to_string()),
+    };
+    engine
+        .set_sync_conflict_resolution(profile_id, &relative_path, parsed)
+        .map_err(|error| error.to_string())?;
+    Ok(json!({
+        "status": "updated",
+        "profile_id": profile_id,
+        "relative_path": relative_path,
+        "resolution": parsed
+    }))
+}
+
 #[tauri::command]
 fn sync_snapshot_export(
     data_dir: Option<String>,
@@ -2258,6 +2427,285 @@ fn cancel_task(
     let root = repository_root(data_dir, &app);
     let mut engine = open_engine(&root)?;
     let task = engine.cancel(task_id).map_err(|error| error.to_string())?;
+    serde_json::to_value(task).map_err(|error| error.to_string())
+}
+
+// ---------------------------------------------------------------------------
+// Controlled local task runs
+// ---------------------------------------------------------------------------
+
+/// Chunks processed per repository opening so UI commands can acquire the lock
+/// between short background batches.
+const LOCAL_RUN_CHUNK_BUDGET: u64 = 4;
+
+fn parse_task_status_filter(
+    status: Option<String>,
+) -> Result<tele_drive_core::TaskStatusFilter, String> {
+    match status.as_deref().unwrap_or("all") {
+        "all" => Ok(tele_drive_core::TaskStatusFilter::All),
+        "active" => Ok(tele_drive_core::TaskStatusFilter::Active),
+        "paused" => Ok(tele_drive_core::TaskStatusFilter::Paused),
+        "failed" => Ok(tele_drive_core::TaskStatusFilter::Failed),
+        "completed" => Ok(tele_drive_core::TaskStatusFilter::Completed),
+        "cancelled" => Ok(tele_drive_core::TaskStatusFilter::Cancelled),
+        other => Err(format!("unknown task status filter: {other}")),
+    }
+}
+
+fn local_run_control(
+    app: &tauri::AppHandle,
+    task_id: i64,
+) -> Result<Option<Arc<LocalRunControl>>, String> {
+    let state = app.state::<AppState>();
+    let runs = state
+        .local_runs
+        .lock()
+        .map_err(|_| "local run state is unavailable".to_string())?;
+    Ok(runs.get(&task_id).cloned())
+}
+
+/// Run one bounded batch for a background task worker.
+///
+/// The engine is opened only for the duration of this call so the process-wide
+/// repository lock is released between batches. Returns the latest task
+/// snapshot and whether the worker should stop: completed, cancelled and
+/// user-paused tasks finish, while a chunk-budget pause is only a batch
+/// boundary that leaves the worker running.
+fn run_local_task_step(
+    root: &Path,
+    task_id: i64,
+    control: &LocalRunControl,
+) -> Result<(tele_drive_core::Task, bool), String> {
+    let mut engine = open_engine(root)?;
+    if control.cancel.load(Ordering::Relaxed) {
+        match engine.cancel(task_id) {
+            Ok(_) => {}
+            Err(tele_drive_core::Error::Invalid(_)) => {}
+            Err(error) => return Err(error.to_string()),
+        }
+        let task = engine.task(task_id).map_err(|error| error.to_string())?;
+        return Ok((task, true));
+    }
+    if control.pause.load(Ordering::Relaxed) {
+        match engine.pause_task(task_id) {
+            Ok(task) => return Ok((task, true)),
+            Err(tele_drive_core::Error::Invalid(_)) => {
+                // A concurrent run may have completed or failed before the
+                // pause boundary; report the durable state instead of an error.
+                let task = engine.task(task_id).map_err(|error| error.to_string())?;
+                return Ok((task, true));
+            }
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    let report = engine
+        .run_controlled(
+            task_id,
+            Some(LOCAL_RUN_CHUNK_BUDGET),
+            &control.pause,
+            &control.cancel,
+        )
+        .map_err(|error| error.to_string())?;
+    let finished = matches!(
+        report.task.state,
+        tele_drive_core::TaskState::Completed
+            | tele_drive_core::TaskState::Cancelled
+            | tele_drive_core::TaskState::Failed
+    ) || (report.task.state == tele_drive_core::TaskState::Paused
+        && control.pause.load(Ordering::Relaxed));
+    Ok((report.task, finished))
+}
+
+fn spawn_local_task_worker(
+    app: tauri::AppHandle,
+    root: PathBuf,
+    task_id: i64,
+    control: Arc<LocalRunControl>,
+) {
+    std::thread::spawn(move || {
+        let final_event = loop {
+            match run_local_task_step(&root, task_id, &control) {
+                Ok((task, true)) => {
+                    break json!({"taskId": task_id, "task": task});
+                }
+                Ok((task, false)) => {
+                    let _ = app.emit(
+                        "local-task-updated",
+                        json!({"taskId": task_id, "task": task}),
+                    );
+                }
+                Err(error) => {
+                    break json!({"taskId": task_id, "error": error});
+                }
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        };
+        if let Ok(mut runs) = app.state::<AppState>().local_runs.lock() {
+            if runs
+                .get(&task_id)
+                .is_some_and(|current| Arc::ptr_eq(current, &control))
+            {
+                runs.remove(&task_id);
+            }
+        }
+        let _ = app.emit("local-task-updated", final_event);
+    });
+}
+
+fn start_local_task(
+    app: &tauri::AppHandle,
+    root: &Path,
+    task_id: i64,
+) -> Result<tele_drive_core::Task, String> {
+    if local_run_control(app, task_id)?.is_some() {
+        let engine = open_engine(root)?;
+        return engine.task(task_id).map_err(|error| error.to_string());
+    }
+    let task = {
+        let mut engine = open_engine(root)?;
+        let task = engine.task(task_id).map_err(|error| error.to_string())?;
+        match task.state {
+            tele_drive_core::TaskState::Completed => {
+                return Err("completed tasks cannot be started again".into());
+            }
+            tele_drive_core::TaskState::Failed | tele_drive_core::TaskState::Cancelled => engine
+                .retry_task(task_id)
+                .map_err(|error| error.to_string())?,
+            _ => task,
+        }
+    };
+    let control = Arc::new(LocalRunControl {
+        pause: AtomicBool::new(false),
+        cancel: AtomicBool::new(false),
+    });
+    {
+        let state = app.state::<AppState>();
+        let mut runs = state
+            .local_runs
+            .lock()
+            .map_err(|_| "local run state is unavailable".to_string())?;
+        if runs.contains_key(&task_id) {
+            drop(runs);
+            let engine = open_engine(root)?;
+            return engine.task(task_id).map_err(|error| error.to_string());
+        }
+        runs.insert(task_id, Arc::clone(&control));
+    }
+    spawn_local_task_worker(app.clone(), root.to_path_buf(), task_id, control);
+    Ok(task)
+}
+
+/// One filtered page of local transfer tasks plus counters and running ids.
+#[tauri::command]
+fn task_page(
+    data_dir: Option<String>,
+    app: tauri::AppHandle,
+    status: Option<String>,
+    offset: Option<u32>,
+    limit: Option<u32>,
+) -> Result<Value, String> {
+    let root = repository_root(data_dir, &app);
+    let filter = parse_task_status_filter(status)?;
+    let page = {
+        let engine = open_engine(&root)?;
+        engine
+            .task_page(
+                filter,
+                offset.unwrap_or(0) as usize,
+                limit.unwrap_or(25) as usize,
+            )
+            .map_err(|error| error.to_string())?
+    };
+    let running: Vec<i64> = {
+        let state = app.state::<AppState>();
+        let runs = state
+            .local_runs
+            .lock()
+            .map_err(|_| "local run state is unavailable".to_string())?;
+        let mut ids: Vec<i64> = runs.keys().copied().collect();
+        ids.sort_unstable();
+        ids
+    };
+    let mut value = serde_json::to_value(page).map_err(|error| error.to_string())?;
+    value
+        .as_object_mut()
+        .ok_or_else(|| "task page did not serialize to an object".to_string())?
+        .insert("running".to_string(), json!(running));
+    Ok(value)
+}
+
+/// Start or resume a local task on a background worker thread.
+#[tauri::command]
+fn task_start(
+    data_dir: Option<String>,
+    app: tauri::AppHandle,
+    task_id: i64,
+) -> Result<Value, String> {
+    let root = repository_root(data_dir, &app);
+    let task = start_local_task(&app, &root, task_id)?;
+    serde_json::to_value(task).map_err(|error| error.to_string())
+}
+
+/// Pause a queued or running local task at its next chunk boundary.
+#[tauri::command]
+fn task_pause(
+    data_dir: Option<String>,
+    app: tauri::AppHandle,
+    task_id: i64,
+) -> Result<Value, String> {
+    let root = repository_root(data_dir, &app);
+    if let Some(control) = local_run_control(&app, task_id)? {
+        control.pause.store(true, Ordering::Relaxed);
+        let engine = open_engine(&root)?;
+        let task = engine.task(task_id).map_err(|error| error.to_string())?;
+        return serde_json::to_value(task).map_err(|error| error.to_string());
+    }
+    let mut engine = open_engine(&root)?;
+    let task = engine
+        .pause_task(task_id)
+        .map_err(|error| error.to_string())?;
+    serde_json::to_value(task).map_err(|error| error.to_string())
+}
+
+/// Cancel a queued, running or paused local task without publishing its file.
+#[tauri::command]
+fn task_cancel(
+    data_dir: Option<String>,
+    app: tauri::AppHandle,
+    task_id: i64,
+) -> Result<Value, String> {
+    let root = repository_root(data_dir, &app);
+    if let Some(control) = local_run_control(&app, task_id)? {
+        control.cancel.store(true, Ordering::Relaxed);
+        let engine = open_engine(&root)?;
+        let task = engine.task(task_id).map_err(|error| error.to_string())?;
+        return serde_json::to_value(task).map_err(|error| error.to_string());
+    }
+    let mut engine = open_engine(&root)?;
+    let task = engine.cancel(task_id).map_err(|error| error.to_string())?;
+    serde_json::to_value(task).map_err(|error| error.to_string())
+}
+
+/// Requeue a local task and immediately start it on a background worker.
+#[tauri::command]
+fn task_retry(
+    data_dir: Option<String>,
+    app: tauri::AppHandle,
+    task_id: i64,
+) -> Result<Value, String> {
+    let root = repository_root(data_dir, &app);
+    if local_run_control(&app, task_id)?.is_some() {
+        let engine = open_engine(&root)?;
+        let task = engine.task(task_id).map_err(|error| error.to_string())?;
+        return serde_json::to_value(task).map_err(|error| error.to_string());
+    }
+    {
+        let mut engine = open_engine(&root)?;
+        engine
+            .retry_task(task_id)
+            .map_err(|error| error.to_string())?;
+    }
+    let task = start_local_task(&app, &root, task_id)?;
     serde_json::to_value(task).map_err(|error| error.to_string())
 }
 
@@ -3874,6 +4322,7 @@ pub fn run() {
                 mount: Mutex::new(None),
                 ui: Mutex::new(ui.clone()),
                 vault_key: Mutex::new(None),
+                local_runs: Mutex::new(HashMap::new()),
             });
             let locale = resolve_locale(&ui.locale);
             let menu = build_tray_menu(app.handle(), locale)?;
@@ -3984,6 +4433,8 @@ pub fn run() {
             sync_plan,
             sync_runs,
             sync_run_entries,
+            sync_conflict_center,
+            sync_conflict_resolve,
             sync_snapshot_export,
             sync_snapshot_import,
             sync_snapshot_pull,
@@ -4016,6 +4467,11 @@ pub fn run() {
             enqueue_file,
             run_task,
             cancel_task,
+            task_page,
+            task_start,
+            task_pause,
+            task_cancel,
+            task_retry,
             desktop_status,
             save_network_config,
             check_network,
@@ -4636,6 +5092,146 @@ mod tests {
             Ok(_) => return Err("expected repository_busy while engine is held".into()),
         }
         drop(held);
+        Ok(())
+    }
+
+    #[test]
+    fn task_status_filter_parses_known_values_and_rejects_unknown(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        assert_eq!(
+            parse_task_status_filter(None)?,
+            tele_drive_core::TaskStatusFilter::All
+        );
+        for (raw, expected) in [
+            ("all", tele_drive_core::TaskStatusFilter::All),
+            ("active", tele_drive_core::TaskStatusFilter::Active),
+            ("paused", tele_drive_core::TaskStatusFilter::Paused),
+            ("failed", tele_drive_core::TaskStatusFilter::Failed),
+            ("completed", tele_drive_core::TaskStatusFilter::Completed),
+            ("cancelled", tele_drive_core::TaskStatusFilter::Cancelled),
+        ] {
+            assert_eq!(parse_task_status_filter(Some(raw.to_string()))?, expected);
+        }
+        for invalid in ["", "running", "queued", "ALL", "unknown"] {
+            match parse_task_status_filter(Some(invalid.to_string())) {
+                Err(message) => assert!(message.contains("unknown task status filter")),
+                Ok(_) => return Err(format!("filter {invalid:?} must be rejected").into()),
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn local_task_step_batches_pause_cancel_and_retry() -> Result<(), Box<dyn std::error::Error>> {
+        let directory = tempfile::tempdir()?;
+        let root = directory.path().join("repository");
+        let source = directory.path().join("source.bin");
+        let bytes: Vec<u8> = (0..10_240_u32).map(|index| (index % 251) as u8).collect();
+        std::fs::write(&source, &bytes)?;
+        let (paused_id, cancelled_id, completed_id) = {
+            let mut engine = tele_drive_core::Engine::open(&root)?;
+            let paused = engine.enqueue(&source, "/Batch/paused.bin", 1024)?;
+            let cancelled = engine.enqueue(&source, "/Batch/cancelled.bin", 1024)?;
+            let completed = engine.enqueue(&source, "/Batch/completed.bin", 1024)?;
+            (paused.id, cancelled.id, completed.id)
+        };
+
+        // A pause request before the first batch finishes the worker in
+        // `paused` without retaining the repository lock.
+        let pause_control = LocalRunControl {
+            pause: AtomicBool::new(true),
+            cancel: AtomicBool::new(false),
+        };
+        let (paused, finished) = run_local_task_step(&root, paused_id, &pause_control)?;
+        assert!(finished);
+        assert_eq!(paused.state, tele_drive_core::TaskState::Paused);
+        assert_eq!(paused.completed_chunks, 0);
+        drop(tele_drive_core::Engine::open(&root)?);
+
+        // A cancel request is terminal and leaves no published file behind.
+        let cancel_control = LocalRunControl {
+            pause: AtomicBool::new(false),
+            cancel: AtomicBool::new(true),
+        };
+        let (cancelled, finished) = run_local_task_step(&root, cancelled_id, &cancel_control)?;
+        assert!(finished);
+        assert_eq!(cancelled.state, tele_drive_core::TaskState::Cancelled);
+        {
+            let engine = tele_drive_core::Engine::open(&root)?;
+            assert!(!engine
+                .files()?
+                .iter()
+                .any(|file| file.path == "/Batch/cancelled.bin"));
+        }
+
+        // Retry the cancelled task, then drive it with fresh controls. A chunk
+        // budget pause is only a batch boundary, so the worker keeps going.
+        {
+            let mut engine = tele_drive_core::Engine::open(&root)?;
+            let retried = engine.retry_task(cancelled_id)?;
+            assert_eq!(retried.state, tele_drive_core::TaskState::Queued);
+        }
+        let control = LocalRunControl {
+            pause: AtomicBool::new(false),
+            cancel: AtomicBool::new(false),
+        };
+        let mut batches = 0_usize;
+        let mut saw_unfinished_pause = false;
+        loop {
+            let (task, finished) = run_local_task_step(&root, cancelled_id, &control)?;
+            batches += 1;
+            if finished {
+                assert_eq!(task.state, tele_drive_core::TaskState::Completed);
+                assert_eq!(task.completed_chunks, 10);
+                break;
+            }
+            saw_unfinished_pause = true;
+            assert_eq!(task.state, tele_drive_core::TaskState::Paused);
+            assert!(task.completed_chunks < 10);
+            assert!(batches < 20, "background batches did not converge");
+        }
+        assert!(saw_unfinished_pause);
+        assert_eq!(batches, 3);
+        {
+            let engine = tele_drive_core::Engine::open(&root)?;
+            let exported = directory.path().join("cancelled-export.bin");
+            engine.export("/Batch/cancelled.bin", &exported)?;
+            assert_eq!(std::fs::read(exported)?, bytes);
+        }
+
+        // A pause between batches stops the worker after the progress event.
+        let batch_control = LocalRunControl {
+            pause: AtomicBool::new(false),
+            cancel: AtomicBool::new(false),
+        };
+        let (progress, finished) = run_local_task_step(&root, completed_id, &batch_control)?;
+        assert!(!finished);
+        assert_eq!(progress.state, tele_drive_core::TaskState::Paused);
+        assert_eq!(progress.completed_chunks, 4);
+        batch_control.pause.store(true, Ordering::Relaxed);
+        let (paused, finished) = run_local_task_step(&root, completed_id, &batch_control)?;
+        assert!(finished);
+        assert_eq!(paused.state, tele_drive_core::TaskState::Paused);
+        assert_eq!(paused.completed_chunks, 4);
+        batch_control.pause.store(false, Ordering::Relaxed);
+        let mut batches = 0_usize;
+        loop {
+            let (task, finished) = run_local_task_step(&root, completed_id, &batch_control)?;
+            batches += 1;
+            if finished {
+                assert_eq!(task.state, tele_drive_core::TaskState::Completed);
+                assert_eq!(task.completed_chunks, 10);
+                break;
+            }
+            assert!(batches < 20, "background batches did not converge");
+        }
+        assert_eq!(batches, 2);
+        {
+            let engine = tele_drive_core::Engine::open(&root)?;
+            let exported = directory.path().join("completed-export.bin");
+            engine.export("/Batch/completed.bin", &exported)?;
+            assert_eq!(std::fs::read(exported)?, bytes);
+        }
         Ok(())
     }
 }
