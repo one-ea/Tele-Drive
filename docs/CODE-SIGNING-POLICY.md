@@ -1,87 +1,66 @@
-# Code Signing Policy
+# Windows Release Signing Policy
 
-Tele-Drive release Windows binaries are code signed through the
-[SignPath Foundation](https://signpath.org/) open source code signing program.
+Tele-Drive currently publishes source snapshots and may publish Windows installer
+and portable packages without a trusted Authenticode signature. A certificate is
+not required to build, package or test the application.
 
-> **Status:** Application to the SignPath Foundation is in progress. Until the
-> project is accepted and the release pipeline is switched to the SignPath
-> certificate, local builds and source snapshots are unsigned (or signed with a
-> local self-signed certificate for single-machine testing only, as described in
-> [CHANGELOG.md](../CHANGELOG.md)). Unsigned builds are never presented as
-> official signed binaries.
+## Current release status
 
-## What is signed
+The current Windows packages are **unsigned**. Windows may display an unknown
+publisher warning or a SmartScreen warning when a user downloads or runs them.
+This is expected for the current Beta distribution. It does not by itself prove
+that a file is unsafe; users should download from the official GitHub Releases
+page and verify the file against `SHA256SUMS.txt` before running it.
 
-When published from the signed release pipeline on GitHub-hosted runners, the
-following files are Authenticode signed with SHA-256 and an RFC 3161 timestamp:
+Local self-signed builds are for single-machine testing only. Do not install a
+test certificate as a trusted root certificate. Current source releases do not
+claim trusted Windows publisher status.
 
-- the desktop executable (`tele-drive-desktop.exe`, and its portable copy `Tele-Drive.exe`)
-- the CLI executable (`tele-drive.exe`)
-- the NSIS installer (`Tele-Drive_<version>_x64-setup.exe`) and its embedded uninstaller
+## Release verification
 
-## What is not signed
+For every published package:
 
-- Third-party runtime DLLs shipped alongside the application (`tdjson.dll` from
-  TDLib, `libcrypto-3-x64.dll`, `libssl-3-x64.dll`, `legacy.dll` from OpenSSL,
-  and `zlib1.dll`) remain under their own licenses and upstream signing status.
-- NSIS plugin DLLs used during packaging.
-- Source archives, documentation, `SHA256SUMS.txt` and license files.
-- `tele-drive-update.json` uses a separate Ed25519 manifest signature (see
-  `release-public-key.json` and `tele-drive update-check`), independent of
-  Authenticode.
+1. Download the artifact and `SHA256SUMS.txt` from the same GitHub Release.
+2. Verify the SHA-256 digest before opening the installer or executable.
+3. Check `THIRD-PARTY-NOTICES.md` and `LICENSE` included with the package.
+4. Use isolated test data and keep an independent backup of important files.
 
-## Certificate and publisher
-
-- Certificate holder / publisher shown by Windows: **SignPath Foundation**.
-- Private keys are generated and stored in SignPath's HSM and are never
-  exported to maintainers or build machines.
-- No code signing private keys or tokens are stored in the repository.
-
-## Build provenance and approval
-
-- Signed binaries are built exclusively from this repository on GitHub-hosted
-  GitHub Actions runners, through the SignPath Trusted Build System connector.
-- Each release uses two SignPath signing requests: (1) the desktop and CLI
-  executables plus the NSIS uninstaller, and (2) the NSIS installer that embeds
-  the signed executables.
-- Every signing request requires manual approval by a project Approver before
-  SignPath signs the artifacts. The approval is recorded in the SignPath audit
-  log.
-- Unsigned artifacts are not published as official Windows binary releases.
-
-## Roles
-
-Tele-Drive is currently maintained by a single maintainer (`one-ea` on GitHub),
-who acts as Author, Reviewer and Approver. Multi-factor authentication is
-required for GitHub and SignPath accounts. Any change to the signing workflow or
-release scripts requires maintainer review before a release is signed.
-
-## Verifying a release
-
-On Windows PowerShell:
+PowerShell digest example:
 
 ```powershell
-Get-AuthenticodeSignature .\Tele-Drive_<version>_x64-setup.exe |
-  Format-List Status, StatusMessage, SignerCertificate, TimeStamperCertificate
+Get-FileHash .\Tele-Drive_<version>_x64-setup.exe -Algorithm SHA256
 ```
 
-A valid signed release reports `Status: Valid` with a `SignerCertificate`
-subject naming `SignPath Foundation` and a timestamp certificate.
+The Ed25519-signed `tele-drive-update.json` manifest is a separate integrity
+mechanism. It verifies release artifact hashes and does not provide Authenticode
+publisher identity.
 
-You can also run `signtool verify /pa /v <file>` from the Windows SDK. Compare
-the SHA-256 of every downloaded file with `SHA256SUMS.txt` or the release notes,
-and verify the Ed25519 update manifest with `tele-drive update-check`.
+## Package scope
 
-## Reporting a signing problem
+The following files may be present in a future Windows package and are covered
+by the SHA-256 manifest:
 
-If you believe a published artifact was modified, signed unexpectedly, or the
-signing process was compromised, report it privately following
-[SECURITY.md](../SECURITY.md). Please do not disclose details in a public issue
-before the maintainer has investigated. SignPath Foundation may suspend or
-revoke certificates for policy violations.
+- the desktop executable and portable executable
+- the CLI executable
+- the NSIS installer and uninstaller
+- the pinned TDLib, OpenSSL and zlib runtime DLLs, which remain under their own
+  upstream licenses and signing status
 
-## Third-party notices
+The complete license and attribution information is in
+`THIRD-PARTY-NOTICES.md`. The optional WinFsp driver is not bundled and must be
+installed separately from <https://winfsp.dev/>.
 
-Full third-party license texts are bundled with releases as
-`THIRD-PARTY-NOTICES.md` (generated by `scripts/generate-third-party-notices.py`)
-and in `docs/THIRD-PARTY-NOTICES.md` in the repository.
+## Future trusted signing
+
+Trusted Authenticode signing may be added later if the project needs enterprise
+deployment or a verified publisher identity. If that happens, the release notes,
+this policy and the package verification instructions will be updated before
+signed binaries are advertised as trusted. The signing certificate private key
+must never be committed to the repository.
+
+## Security reports
+
+If a published artifact has a digest mismatch, an unexpected signature, or a
+suspicious release change, report it privately using
+[SECURITY.md](../SECURITY.md). Do not include API credentials, session files,
+keys, passphrases or other sensitive material in a report.

@@ -9,7 +9,7 @@
 - 修复本地目录首屏性能瓶颈：`Engine::tasks()` 改为单条 SQL 查询消除 N+1，新增 SQLite 分页目录与后端文件名搜索命令，桌面本地浏览改为按页加载，不再全量拉取目录与任务。 / Fixed local directory first-screen bottleneck: eliminated `Engine::tasks()` N+1 queries, added SQLite directory paging and backend filename search, and switched local browsing to paged loading.
 - 修复 NSIS 静默安装 `/D=` 指向尚不存在的目录时回退到默认安装目录的问题，保留系统目录与盘根拦截。 / Fixed NSIS silent install falling back to the default directory when `/D=` points to a directory that does not exist yet, while keeping system/root directory guards.
 - 补全第三方许可声明：更正 `legacy.dll` 为 OpenSSL 3 legacy provider、补充 OpenSSL/zlib 及全部 Rust 与前端运行时的许可文本，披露 `winfsp` Rust crate 的 LGPL-3.0 许可与源码/重编译说明；安装器显示许可页，便携包与 CLI 附带许可文件。 / Completed third-party license notices: fixed `legacy.dll` attribution to OpenSSL, included OpenSSL/zlib and all Rust/frontend license texts, disclosed the LGPL-3.0 `winfsp` crate, enabled the installer license page, and bundled license files with portable and CLI artifacts.
-- 新增代码签名策略文档（`docs/CODE-SIGNING-POLICY.md`），说明 Windows 二进制将经 SignPath Foundation 开源代码签名计划签名。 / Added the code signing policy (`docs/CODE-SIGNING-POLICY.md`) describing SignPath Foundation code signing for Windows binaries.
+- 补充 Windows 未签名发布提示与 SHA256 校验说明；当前 Beta 安装包不要求 Authenticode 证书，Windows 可能显示未知发布者或 SmartScreen 提示。 / Documented unsigned Windows package warnings and SHA256 verification; the current Beta installer does not require an Authenticode certificate and Windows may show an unknown publisher or SmartScreen warning.
 
 ## 0.1.18 — 2026-12-22
 

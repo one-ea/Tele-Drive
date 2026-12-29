@@ -45,7 +45,7 @@
 
 ## 发布状态
 
-当前开发版本为 **0.1.19 Beta**。请以 [GitHub Releases](https://github.com/one-ea/Tele-Drive/releases) 中实际列出的附件为准。桌面端不再自动检查更新。测试版本请使用独立数据并备份重要文件。自签版本可能显示未知发布者，请勿将测试证书导入受信任根证书库。Windows 发布二进制通过 [SignPath Foundation](https://signpath.org/) 开源代码签名计划进行代码签名（申请中，详见[代码签名策略](docs/CODE-SIGNING-POLICY.md)）。
+当前开发版本为 **0.1.19 Beta**。请以 [GitHub Releases](https://github.com/one-ea/Tele-Drive/releases) 中实际列出的附件为准。当前 Windows 安装包和便携版未提供受信任 Authenticode 签名，Windows 可能显示未知发布者或 SmartScreen 提示。运行前请核对 `SHA256SUMS.txt`。桌面端不再自动检查更新。测试版本请使用独立数据并备份重要文件。
 
 ## 运行要求
 

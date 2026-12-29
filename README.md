@@ -45,7 +45,7 @@ The project combines a Rust core, a Tauri 2 desktop shell and a TypeScript inter
 
 ## Release status
 
-The current development version is **0.1.19 Beta**. Check [GitHub Releases](https://github.com/one-ea/Tele-Drive/releases) for available downloads and updates. The desktop app no longer checks for updates. Use isolated test data and keep independent backups. Self-signed builds may show an unknown publisher warning. Do not install a test certificate as a trusted root. Windows release binaries are code signed through the [SignPath Foundation](https://signpath.org/) open source code signing program (application in progress; see the [code signing policy](docs/CODE-SIGNING-POLICY.md)).
+The current development version is **0.1.19 Beta**. Check [GitHub Releases](https://github.com/one-ea/Tele-Drive/releases) for available downloads and updates. Current Windows installer and portable packages are unsigned; Windows may show an unknown publisher or SmartScreen warning. Verify `SHA256SUMS.txt` before running them. The desktop app no longer checks for updates. Use isolated test data and keep independent backups.
 
 ## Requirements
 
