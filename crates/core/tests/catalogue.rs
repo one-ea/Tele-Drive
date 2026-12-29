@@ -731,3 +731,215 @@ fn legacy_version_one_database_opens_and_serves_paginated_catalogue() -> Result<
     assert_eq!(reopened.search_files("file.bin", 50)?.total, 1);
     Ok(())
 }
+
+#[test]
+fn global_search_scopes_deduplicate_latest_remote_and_paginate() -> Result<(), Box<dyn Error>> {
+    use tele_drive_core::{GlobalSearchScope, ImportCandidate, SearchItemSource};
+
+    let (directory, root) = repository()?;
+    let mut engine = Engine::open(&root)?;
+    publish(
+        &mut engine,
+        &directory,
+        "report-local.txt",
+        "/Docs/report-local.txt",
+        b"local report bytes",
+        64,
+    )?;
+    engine.create_staged_file("/Docs/report-draft.txt")?;
+
+    let remote_version = |path: &str, version: u64, tag: u64| tele_drive_core::RemoteVersion {
+        path: path.into(),
+        version,
+        chat_id: -100,
+        message_id: 1000 + tag as i64,
+        sha256: format!("{tag:064x}"),
+        content_sha256: format!("{tag:064x}"),
+        multipart: false,
+        encrypted: false,
+    };
+    engine.import_remote_index(
+        &[],
+        &[
+            remote_version("/Docs/report-local.txt", 1, 1),
+            remote_version("/Docs/report-local.txt", 2, 2),
+            remote_version("/Remote/report-remote.bin", 1, 3),
+        ],
+    )?;
+    engine.import_candidates(
+        "/Imported",
+        &[ImportCandidate {
+            source_kind: tele_drive_core::ImportSourceKind::Saved,
+            source_title: "收藏夹".into(),
+            chat_id: 100,
+            message_id: 77,
+            file_id: 9001,
+            original_name: "report-notes.pdf".into(),
+            size: 4096,
+            source_date: Some(1_700_000_000),
+            status: tele_drive_core::ImportStatus::Available,
+            last_error: None,
+        }],
+    )?;
+
+    let all = engine.global_search("report", GlobalSearchScope::All, 0, 50)?;
+    assert_eq!(all.local_total, 2);
+    assert_eq!(all.remote_total, 2);
+    assert_eq!(all.imported_total, 1);
+    assert_eq!(all.total, 5);
+    assert_eq!(all.items.len(), 5);
+    let remote_report: Vec<_> = all
+        .items
+        .iter()
+        .filter(|item| {
+            item.source == SearchItemSource::Remote && item.path == "/Docs/report-local.txt"
+        })
+        .collect();
+    assert_eq!(remote_report.len(), 1);
+    assert_eq!(remote_report[0].version, Some(2));
+    let imported = all
+        .items
+        .iter()
+        .find(|item| item.source == SearchItemSource::Imported)
+        .ok_or("missing imported match")?;
+    assert_eq!(imported.size, Some(4096));
+    assert_eq!(imported.source_title.as_deref(), Some("收藏夹"));
+    assert_eq!(imported.timestamp, Some(1_700_000_000));
+
+    let local_only = engine.global_search("report", GlobalSearchScope::Local, 0, 50)?;
+    assert_eq!(local_only.total, 2);
+    assert_eq!(
+        local_only.remote_total, 2,
+        "other scope counts stay visible"
+    );
+    assert!(
+        local_only
+            .items
+            .iter()
+            .all(|item| item.source == SearchItemSource::Local)
+    );
+
+    let page1 = engine.global_search("report", GlobalSearchScope::All, 0, 2)?;
+    let page2 = engine.global_search("report", GlobalSearchScope::All, 2, 2)?;
+    let page3 = engine.global_search("report", GlobalSearchScope::All, 4, 2)?;
+    assert_eq!(page1.items.len(), 2);
+    assert_eq!(page2.items.len(), 2);
+    assert_eq!(page3.items.len(), 1);
+    assert_eq!(page1.total, 5);
+    let mut paged_paths: Vec<_> = page1
+        .items
+        .iter()
+        .chain(page2.items.iter())
+        .chain(page3.items.iter())
+        .map(|item| format!("{:?}:{}", item.source, item.path))
+        .collect();
+    let mut all_paths: Vec<_> = all
+        .items
+        .iter()
+        .map(|item| format!("{:?}:{}", item.source, item.path))
+        .collect();
+    paged_paths.sort();
+    all_paths.sort();
+    assert_eq!(paged_paths, all_paths);
+
+    // Wildcards and directory components never create false positives.
+    assert_eq!(
+        engine
+            .global_search("%", GlobalSearchScope::All, 0, 50)?
+            .total,
+        0
+    );
+    assert_eq!(
+        engine
+            .global_search("Docs", GlobalSearchScope::Local, 0, 50)?
+            .total,
+        0
+    );
+    assert_eq!(
+        engine
+            .global_search("  ", GlobalSearchScope::All, 0, 50)?
+            .total,
+        0
+    );
+    assert!(matches!(
+        GlobalSearchScope::parse("everything"),
+        Err(tele_drive_core::Error::Invalid(_))
+    ));
+    Ok(())
+}
+
+#[test]
+fn recent_files_persist_upsert_filter_missing_and_prune() -> Result<(), Box<dyn Error>> {
+    let (directory, root) = repository()?;
+    let mut engine = Engine::open(&root)?;
+    publish(
+        &mut engine,
+        &directory,
+        "recent.txt",
+        "/Docs/recent.txt",
+        b"recent payload",
+        64,
+    )?;
+    let mut remote = tele_drive_core::RemoteVersion {
+        path: "/Remote/movie.mp4".into(),
+        version: 1,
+        chat_id: -100,
+        message_id: 5,
+        sha256: "a".repeat(64),
+        content_sha256: "a".repeat(64),
+        multipart: false,
+        encrypted: false,
+    };
+    engine.import_remote_index(&[], std::slice::from_ref(&remote))?;
+
+    engine.record_recent_file("/Docs/recent.txt", "local", "open")?;
+    engine.record_recent_file("/Remote/movie.mp4", "remote", "preview")?;
+    engine.record_recent_file("/gone/missing.txt", "local", "download")?;
+    let page = engine.recent_files_page(0, 20)?;
+    assert_eq!(page.total, 2, "missing files are omitted from recent items");
+    assert_eq!(page.items.len(), 2);
+
+    engine.record_recent_file("/docs/RECENT.txt", "local", "download")?;
+    let page = engine.recent_files_page(0, 20)?;
+    assert_eq!(page.total, 2, "same path upserts instead of duplicating");
+    let local = page
+        .items
+        .iter()
+        .find(|item| item.path == "/Docs/recent.txt")
+        .ok_or("missing local recent")?;
+    assert_eq!(local.last_action.as_deref(), Some("download"));
+    assert_eq!(local.size, Some(14));
+    assert!(local.last_at.is_some());
+
+    assert!(matches!(
+        engine.record_recent_file("/Docs/recent.txt", "imported", "open"),
+        Err(tele_drive_core::Error::Invalid(_))
+    ));
+    assert!(matches!(
+        engine.record_recent_file("/Docs/recent.txt", "local", "delete"),
+        Err(tele_drive_core::Error::Invalid(_))
+    ));
+
+    for index in 0..510_u32 {
+        engine.record_recent_file(&format!("/Bulk/file-{index}.bin"), "local", "open")?;
+    }
+    drop(engine);
+    let raw = Connection::open(root.join("metadata.db"))?;
+    let stored: i64 = raw.query_row("SELECT count(*) FROM recent_files", [], |row| row.get(0))?;
+    assert_eq!(stored, 500, "recent table pruned to bounded size");
+    drop(raw);
+
+    // Persisted across repository reopen.
+    let mut reopened = Engine::open(&root)?;
+    reopened.record_recent_file(remote.path.as_str(), "remote", "open")?;
+    let page = reopened.recent_files_page(0, 20)?;
+    assert!(
+        page.items
+            .iter()
+            .any(|item| item.path == "/Remote/movie.mp4")
+    );
+    remote.path = "/Docs/recent.txt".into();
+    assert!(reopened.clear_recent_files()? >= 2);
+    assert_eq!(reopened.recent_files_page(0, 20)?.total, 0);
+    Ok(())
+}

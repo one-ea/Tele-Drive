@@ -31,6 +31,7 @@ mod trash;
 pub use cache::CacheReport;
 pub use catalogue::{
     CatalogueItem, CatalogueItemKind, CatalogueOverview, DirectoryPage, FileSearchResult,
+    GlobalSearchItem, GlobalSearchPage, GlobalSearchScope, RecentFilePage, SearchItemSource,
     TaskCounts, TaskListItem, TaskPage, TaskStatusFilter,
 };
 pub use imports::{
@@ -194,6 +195,7 @@ impl Engine {
             15 => {}
             16 => {}
             17 => {}
+            18 => {}
             _ => {
                 return Err(Error::Invalid(
                     "unsupported repository schema version".into(),
@@ -214,6 +216,7 @@ impl Engine {
         sync::migrate_schedules_and_filters(&mut connection)?;
         timestamps::migrate(&mut connection)?;
         sync::migrate_conflict_resolutions(&mut connection)?;
+        catalogue::migrate_recent_files(&mut connection)?;
         fs::create_dir_all(root.join("staging"))?;
         Ok(Self {
             connection,

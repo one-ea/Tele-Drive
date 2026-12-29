@@ -379,6 +379,28 @@ impl Engine {
             .collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
+    /// List all retained remote versions for one logical path, newest first.
+    pub fn remote_versions_for_path(&self, path: &str) -> Result<Vec<RemoteVersion>> {
+        let key = normalize_path(path)?.to_lowercase();
+        let mut statement = self.connection.prepare(
+            "SELECT path,version,chat_id,message_id,sha256,content_sha256,multipart,encrypted FROM remote_versions WHERE path_key=?1 ORDER BY version DESC",
+        )?;
+        Ok(statement
+            .query_map([key], |row| {
+                Ok(RemoteVersion {
+                    path: row.get(0)?,
+                    version: row.get::<_, i64>(1)? as u64,
+                    chat_id: row.get(2)?,
+                    message_id: row.get(3)?,
+                    sha256: row.get(4)?,
+                    content_sha256: row.get(5)?,
+                    multipart: row.get(6)?,
+                    encrypted: row.get(7)?,
+                })
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?)
+    }
+
     /// Move all versions of a remote reference to a new canonical path.
     /// The reference identity and version numbers remain unchanged.
     pub fn move_remote_path(&mut self, source: &str, destination: &str) -> Result<u64> {

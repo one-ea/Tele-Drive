@@ -1470,6 +1470,113 @@ fn local_search_files(
         .map_err(|error| error.to_string())
 }
 
+/// Unified paginated search across local, latest remote and imported files.
+#[tauri::command]
+fn global_search(
+    data_dir: Option<String>,
+    app: tauri::AppHandle,
+    query: String,
+    scope: Option<String>,
+    offset: Option<u32>,
+    limit: Option<u32>,
+) -> Result<tele_drive_core::GlobalSearchPage, String> {
+    let scope = tele_drive_core::GlobalSearchScope::parse(scope.as_deref().unwrap_or("all"))
+        .map_err(|error| error.to_string())?;
+    let root = repository_root(data_dir, &app);
+    let engine = open_engine(&root)?;
+    engine
+        .global_search(
+            &query,
+            scope,
+            offset.unwrap_or(0) as usize,
+            limit.unwrap_or(50) as usize,
+        )
+        .map_err(|error| error.to_string())
+}
+
+/// One page of persisted recent file activity.
+#[tauri::command]
+fn recent_files(
+    data_dir: Option<String>,
+    app: tauri::AppHandle,
+    offset: Option<u32>,
+    limit: Option<u32>,
+) -> Result<tele_drive_core::RecentFilePage, String> {
+    let root = repository_root(data_dir, &app);
+    let engine = open_engine(&root)?;
+    engine
+        .recent_files_page(offset.unwrap_or(0) as usize, limit.unwrap_or(50) as usize)
+        .map_err(|error| error.to_string())
+}
+
+/// Explicitly record a recent file action (for example a media preview).
+#[tauri::command]
+fn record_recent_file(
+    data_dir: Option<String>,
+    app: tauri::AppHandle,
+    path: String,
+    source: String,
+    action: String,
+) -> Result<Value, String> {
+    let root = repository_root(data_dir, &app);
+    let mut engine = open_engine(&root)?;
+    engine
+        .record_recent_file(&path, &source, &action)
+        .map_err(|error| error.to_string())?;
+    Ok(json!({"status": "recorded"}))
+}
+
+/// Clear all persisted recent file activity.
+#[tauri::command]
+fn clear_recent_files(data_dir: Option<String>, app: tauri::AppHandle) -> Result<Value, String> {
+    let root = repository_root(data_dir, &app);
+    let mut engine = open_engine(&root)?;
+    let removed = engine
+        .clear_recent_files()
+        .map_err(|error| error.to_string())?;
+    Ok(json!({"removed": removed}))
+}
+
+fn record_recent_best_effort(root: &Path, path: &str, source: &str, action: &str) {
+    if let Ok(mut engine) = tele_drive_core::Engine::open(root) {
+        let _ = engine.record_recent_file(path, source, action);
+    }
+}
+
+/// Version timeline for one virtual path: retained remote versions (newest
+/// first), matching file entries in the local recycle bin and any staged draft.
+#[tauri::command]
+fn file_version_timeline(
+    data_dir: Option<String>,
+    app: tauri::AppHandle,
+    path: String,
+) -> Result<Value, String> {
+    let root = repository_root(data_dir, &app);
+    let engine = open_engine(&root)?;
+    let trimmed = path.trim();
+    let remote = engine
+        .remote_versions_for_path(trimmed)
+        .map_err(|error| error.to_string())?;
+    let trash = engine
+        .trash()
+        .map_err(|error| error.to_string())?
+        .into_iter()
+        .filter(|entry| {
+            matches!(entry.kind, tele_drive_core::TrashKind::File)
+                && entry.original_path.eq_ignore_ascii_case(trimmed)
+        })
+        .collect::<Vec<_>>();
+    let staged = engine
+        .staged_file(trimmed)
+        .map_err(|error| error.to_string())?;
+    Ok(json!({
+        "path": trimmed,
+        "remote": remote,
+        "trash": trash,
+        "staged": staged,
+    }))
+}
+
 /// Lightweight local catalogue counters plus leading task rows for the UI shell.
 #[tauri::command]
 fn local_overview(
@@ -3910,9 +4017,21 @@ fn remote_download_start(
     app: tauri::AppHandle,
     path: String,
     destination: Option<String>,
+    version: Option<u64>,
 ) -> Result<Value, String> {
     let root = repository_root(data_dir.clone(), &app);
-    let version = resolve_latest_version(&root, &path)?;
+    let version = match version {
+        Some(number) => {
+            let engine = open_engine(&root)?;
+            engine
+                .remote_versions_for_path(&path)
+                .map_err(|error| error.to_string())?
+                .into_iter()
+                .find(|item| item.version == number)
+                .ok_or_else(|| format!("remote version {number} not found for {path}"))?
+        }
+        None => resolve_latest_version(&root, &path)?,
+    };
     let destination = destination.unwrap_or_default();
     let request = json!({
         "path": version.path,
@@ -3938,10 +4057,11 @@ fn remote_download_start(
         &root,
         "download",
         &title,
-        Some(version.path),
+        Some(version.path.clone()),
         request,
         false,
     )?;
+    record_recent_best_effort(&root, &version.path, "remote", "download");
     Ok(json!({"job": job}))
 }
 
@@ -3972,9 +4092,15 @@ fn remote_open_start(
     });
     let title = name.to_string();
     let state = app.state::<AppState>();
-    let job = state
-        .queue
-        .enqueue(&root, "download", &title, Some(version.path), request, true)?;
+    let job = state.queue.enqueue(
+        &root,
+        "download",
+        &title,
+        Some(version.path.clone()),
+        request,
+        true,
+    )?;
+    record_recent_best_effort(&root, &version.path, "remote", "open");
     Ok(json!({"job": job}))
 }
 
@@ -3992,6 +4118,7 @@ fn open_local_in_explorer(
     let destination = downloads.join(name);
     if destination.exists() {
         reveal_in_explorer(&destination);
+        record_recent_best_effort(&root, &path, "local", "open");
         return Ok(json!({"status": "existing", "destination": destination}));
     }
     if engine
@@ -4003,12 +4130,14 @@ fn open_local_in_explorer(
             .export_staged(&path, &destination)
             .map_err(|error| error.to_string())?;
         reveal_in_explorer(&destination);
+        record_recent_best_effort(&root, &path, "local", "open");
         return Ok(json!({"status": "exported_staging", "destination": destination}));
     }
     let report = engine
         .export(&path, &destination)
         .map_err(|error| error.to_string())?;
     reveal_in_explorer(&destination);
+    record_recent_best_effort(&root, &path, "local", "open");
     Ok(json!({"status": "exported", "destination": destination, "file": report}))
 }
 
@@ -4418,6 +4547,11 @@ pub fn run() {
             local_catalogue,
             local_directory_page,
             local_search_files,
+            global_search,
+            recent_files,
+            record_recent_file,
+            clear_recent_files,
+            file_version_timeline,
             local_overview,
             trash_list,
             trash_restore,

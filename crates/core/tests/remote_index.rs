@@ -175,3 +175,36 @@ fn latest_remote_versions_report_one_row_per_path() -> Result<(), Box<dyn Error>
     assert_eq!(engine.remote_versions()?.len(), 3);
     Ok(())
 }
+
+#[test]
+fn remote_versions_for_path_orders_descending_and_normalizes_case() -> Result<(), Box<dyn Error>> {
+    let directory = tempfile::tempdir()?;
+    let root = directory.path().join("repository");
+    let mut engine = Engine::open(&root)?;
+    let v1 = RemoteVersion {
+        path: "/Documents/History.bin".into(),
+        version: 1,
+        chat_id: -100,
+        message_id: 21,
+        sha256: "a".repeat(64),
+        content_sha256: "a".repeat(64),
+        multipart: false,
+        encrypted: false,
+    };
+    let mut v2 = v1.clone();
+    v2.version = 2;
+    v2.message_id = 22;
+    v2.sha256 = "b".repeat(64);
+    v2.content_sha256 = "b".repeat(64);
+    engine.import_remote_index(&[], &[v1, v2])?;
+    let history = engine.remote_versions_for_path("/documents/history.bin")?;
+    assert_eq!(history.len(), 2);
+    assert_eq!(history[0].version, 2);
+    assert_eq!(history[1].version, 1);
+    assert!(
+        engine
+            .remote_versions_for_path("/Documents/missing.bin")?
+            .is_empty()
+    );
+    Ok(())
+}

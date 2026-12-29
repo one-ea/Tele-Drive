@@ -89,6 +89,32 @@ type MockSyncHistory = {
   run_id?: number
 }
 
+type MockFileResultItem = {
+  source: 'local' | 'remote' | 'imported'
+  name: string
+  path: string
+  size?: number | null
+  staging_state?: string | null
+  version?: number | null
+  import_id?: number | null
+  source_title?: string | null
+  status?: string | null
+  timestamp?: number | null
+  last_at?: number | null
+  last_action?: string | null
+}
+
+type MockTimelineRemote = {
+  path: string
+  version: number
+  chat_id?: number
+  message_id: number
+  sha256?: string
+  content_sha256?: string
+  multipart?: boolean
+  encrypted?: boolean
+}
+
 async function mockTauri(
   page: Page,
   options: {
@@ -103,6 +129,14 @@ async function mockTauri(
     syncProfiles?: MockSyncProfile[]
     syncPlans?: Record<number, MockSyncPlanSpec>
     syncHistory?: MockSyncHistory[]
+    searchItems?: MockFileResultItem[]
+    recentItems?: MockFileResultItem[]
+    timelineRemote?: MockTimelineRemote[]
+    timelineTrash?: MockTrashEntry[]
+    timelineStaged?: { id: number; path: string; size: number; state: string; updated_at: number } | null
+    dialogQueue?: string[]
+    verifyReport?: Record<string, unknown>
+    auditRuns?: Array<Record<string, unknown>>
   } = {},
 ) {
   await page.addInitScript((runtime) => {
@@ -183,8 +217,25 @@ async function mockTauri(
       status: entry.status ?? (entry.action === 'skip' ? 'skipped' : 'planned'),
       error: entry.error ?? null,
     }))
-    const buildSyncPlan = (profileId: number, forceMassDelete: boolean) => {
-      const spec = syncPlanSpecs[profileId] ?? { entries: [] }
+    const searchItems: MockFileResultItem[] = (runtime.searchItems ?? []).map((item) => ({ ...item }))
+    const recentItems: MockFileResultItem[] = (runtime.recentItems ?? []).map((item) => ({
+      size: 1024,
+      last_at: 1700000000,
+      last_action: 'open',
+      ...item,
+    }))
+    let recentClock = 1700100000
+    const timelineRemote: MockTimelineRemote[] = (runtime.timelineRemote ?? []).map((item) => ({
+      chat_id: -100,
+      sha256: 'a'.repeat(64),
+      content_sha256: 'a'.repeat(64),
+      multipart: false,
+      encrypted: false,
+      ...item,
+    }))
+    const timelineTrash: MockTrashEntry[] = (runtime.timelineTrash ?? []).map((entry) => ({ ...entry }))
+    const dialogQueue: string[] = [...(runtime.dialogQueue ?? [])]
+    const buildSyncPlan = (profileId: number, forceMassDelete: boolean) => {      const spec = syncPlanSpecs[profileId] ?? { entries: [] }
       const entries = syncEntries(profileId)
       const counts = { upload: 0, download: 0, delete_remote: 0, delete_local: 0, conflict: 0, skip: 0 }
       for (const entry of entries) counts[entry.action] += 1
@@ -310,7 +361,7 @@ async function mockTauri(
         state.calls.push({ cmd, args })
         if (cmd.startsWith('plugin:path|')) return 'C:\\mockdata'
         if (cmd.startsWith('plugin:event|')) return 1
-        if (cmd.startsWith('plugin:dialog|')) return null
+        if (cmd.startsWith('plugin:dialog|')) return dialogQueue.length > 0 ? dialogQueue.shift() : null
         switch (cmd) {
           case 'load_ui_settings':
             return {
@@ -474,6 +525,8 @@ async function mockTauri(
             return trashEntries.map((entry) => ({ ...entry }))
           case 'trash_restore': {
             const index = trashEntries.findIndex((entry) => entry.id === Number(args?.id))
+            const timelineIndex = timelineTrash.findIndex((entry) => entry.id === Number(args?.id))
+            if (timelineIndex >= 0) timelineTrash.splice(timelineIndex, 1)
             if (index < 0) throw new Error('trash entry not found')
             const [entry] = trashEntries.splice(index, 1)
             return { path: args?.destination ?? entry.original_path }
@@ -490,6 +543,83 @@ async function mockTauri(
           }
           case 'sync_profiles':
             return syncProfiles.map((profile) => ({ ...profile }))
+          case 'file_version_timeline':
+            return {
+              path: String(args?.path ?? ''),
+              remote: timelineRemote.filter((item) => item.path.toLowerCase() === String(args?.path ?? '').toLowerCase()).map((item) => ({ ...item })),
+              trash: timelineTrash.filter((entry) => entry.original_path.toLowerCase() === String(args?.path ?? '').toLowerCase()).map((entry) => ({ ...entry })),
+              staged: runtime.timelineStaged ?? null,
+            }
+          case 'backup_audit_history':
+            return (runtime.auditRuns ?? []).map((run) => ({ ...run }))
+          case 'content_backup_verify':
+            return runtime.verifyReport ?? { valid: true, files: 5, bytes: 1024, mismatches: [], missing: [], remote_only_references: 0 }
+          case 'content_backup_restore':
+            return { restored: 5, skipped_existing: 2, bytes: 2048, files: [] }
+          case 'content_backup_coverage':
+            return { local_files: 20, local_bytes: 40960, remote_references: 25, remote_covered: 20, remote_only: 5, coverage_basis_points: 8000 }
+          case 'recovery_inspect':
+            return { files: [{}, {}, {}], directories: [{}, {}] }
+          case 'remote_restore_start':
+            return { job: { id: 'restore-job-1', kind: 'restore', state: 'queued' } }
+          case 'global_search': {
+            const rawQuery = String(args?.query ?? '').trim()
+            const query = rawQuery.toLowerCase()
+            const scope = String(args?.scope ?? 'all')
+            const offset = Math.max(0, Number(args?.offset ?? 0))
+            const limit = Math.max(1, Number(args?.limit ?? 50))
+            const matched = query ? searchItems.filter((item) => item.name.toLowerCase().includes(query)) : []
+            const localTotal = matched.filter((item) => item.source === 'local').length
+            const remoteTotal = matched.filter((item) => item.source === 'remote').length
+            const importedTotal = matched.filter((item) => item.source === 'imported').length
+            const scoped = scope === 'all' ? matched : matched.filter((item) => item.source === scope)
+            return {
+              query: rawQuery,
+              scope,
+              offset,
+              limit,
+              total: scoped.length,
+              local_total: localTotal,
+              remote_total: remoteTotal,
+              imported_total: importedTotal,
+              items: scoped.slice(offset, offset + limit).map((item) => ({ ...item })),
+            }
+          }
+          case 'recent_files': {
+            const offset = Math.max(0, Number(args?.offset ?? 0))
+            const limit = Math.max(1, Number(args?.limit ?? 30))
+            const sorted = [...recentItems].sort((a, b) => Number(b.last_at ?? 0) - Number(a.last_at ?? 0))
+            return {
+              offset,
+              limit,
+              total: sorted.length,
+              items: sorted.slice(offset, offset + limit).map((item) => ({ ...item })),
+            }
+          }
+          case 'record_recent_file': {
+            const path = String(args?.path ?? '')
+            const source = args?.source === 'remote' ? 'remote' : 'local'
+            const action = String(args?.action ?? 'open')
+            const existing = recentItems.findIndex((item) => item.path.toLowerCase() === path.toLowerCase())
+            const base = searchItems.find((item) => item.path.toLowerCase() === path.toLowerCase())
+            const entry: MockFileResultItem = {
+              source,
+              name: path.split('/').pop() ?? path,
+              path,
+              size: base?.size ?? 1024,
+              version: base?.version ?? null,
+              last_at: recentClock++,
+              last_action: action,
+            }
+            if (existing >= 0) recentItems.splice(existing, 1)
+            recentItems.unshift(entry)
+            return { status: 'recorded' }
+          }
+          case 'clear_recent_files': {
+            const removed = recentItems.length
+            recentItems.splice(0, recentItems.length)
+            return { removed }
+          }
           case 'sync_plan': {
             const profileId = Number(args?.profile_id)
             return buildSyncPlan(profileId, Boolean(args?.force_mass_delete))
@@ -603,6 +733,14 @@ async function mockTauri(
     syncProfiles: options.syncProfiles ?? [],
     syncPlans: options.syncPlans ?? {},
     syncHistory: options.syncHistory ?? [],
+    searchItems: options.searchItems ?? [],
+    recentItems: options.recentItems ?? [],
+    timelineRemote: options.timelineRemote ?? [],
+    timelineTrash: options.timelineTrash ?? [],
+    timelineStaged: options.timelineStaged ?? null,
+    dialogQueue: options.dialogQueue ?? [],
+    verifyReport: options.verifyReport,
+    auditRuns: options.auditRuns ?? [],
   })
 }
 
@@ -1292,4 +1430,241 @@ test('conflict center shows both versions, saves conflict resolution and lists k
 
   await page.locator('.sync-conflict-item [data-sync-resolve-resolution="keep_remote"]').click()
   await expect(page.locator('.sync-conflict-item [data-sync-resolve-resolution="keep_remote"]')).toHaveAttribute('aria-pressed', 'true')
+})
+
+test('recent files page paginates and clears history through risk confirmation', async ({ page }) => {
+  const recentItems: MockFileResultItem[] = Array.from({ length: 32 }, (_, index) => ({
+    source: 'local',
+    name: `doc-${index + 1}.txt`,
+    path: `/Docs/doc-${index + 1}.txt`,
+    size: 1024,
+    last_at: 1700000000 + index,
+    last_action: index % 2 === 0 ? 'open' : 'download',
+  }))
+  await mockTauri(page, { recentItems })
+  await page.goto('/')
+  const nav = page.locator('a[data-main-nav="recent"]')
+  await nav.click()
+  await expect(page.locator('[data-main-panel="recent"]')).toBeVisible()
+  await expect(page.locator('[data-main-panel="files"]')).toBeHidden()
+  await expect(nav).toHaveAttribute('aria-current', 'page')
+  const rows = page.locator('[data-recent-list] .file-result-item')
+  await expect(rows).toHaveCount(30)
+  await expect(page.locator('[data-recent-prev]')).toBeDisabled()
+  await expect(page.locator('[data-recent-next]')).toBeEnabled()
+  await expect(page.locator('[data-recent-page-status]')).toContainText('共 32 项')
+
+  await page.locator('[data-recent-next]').click()
+  await expect(rows).toHaveCount(2)
+  await expect(page.locator('[data-recent-prev]')).toBeEnabled()
+  await expect.poll(async () => page.evaluate(() => window.__testState.calls
+    .filter((call: { cmd: string }) => call.cmd === 'recent_files')
+    .map((call: { args: Record<string, unknown> }) => call.args)
+    .some((args: Record<string, unknown>) => args.offset === 30))).toBe(true)
+
+  await page.locator('[data-recent-clear]').click()
+  const risk = page.locator('#risk-dialog')
+  await expect(risk).toBeVisible()
+  await expect(risk).toHaveClass(/risk-yellow/)
+  await risk.locator('[data-risk-confirm]').click()
+  await expect(page.locator('[data-recent-empty]')).toBeVisible()
+  await expect(page.locator('[data-recent-clear]')).toBeDisabled()
+  await expect.poll(async () => page.evaluate(() => window.__testState.calls.some((call: { cmd: string }) => call.cmd === 'clear_recent_files'))).toBe(true)
+})
+
+test('global search opens with Enter and filters by scope dropdown with live counts', async ({ page }) => {
+  await mockTauri(page, {
+    searchItems: [
+      { source: 'local', name: 'report-a.txt', path: '/Docs/report-a.txt', size: 2048 },
+      { source: 'remote', name: 'report-b.mp4', path: '/Remote/report-b.mp4', version: 3 },
+      { source: 'imported', name: 'report-c.pdf', path: '/Imported/收藏夹/report-c.pdf', size: 4096, source_title: '收藏夹', status: 'available' },
+    ],
+  })
+  await page.goto('/')
+  await page.locator('#file-search').fill('report')
+  await page.locator('#file-search').press('Enter')
+  await expect(page.locator('[data-main-panel="search"]')).toBeVisible()
+  await expect(page.locator('[data-main-panel="files"]')).toBeHidden()
+  await expect.poll(async () => page.evaluate(() => window.__testState.calls
+    .filter((call: { cmd: string }) => call.cmd === 'global_search')
+    .map((call: { args: Record<string, unknown> }) => call.args)
+    .some((args: Record<string, unknown>) => args.query === 'report' && args.scope === 'all'))).toBe(true)
+
+  const rows = page.locator('[data-search-results] .file-result-item')
+  await expect(rows).toHaveCount(3)
+  await expect(page.locator('[data-search-summary]')).toContainText('找到 3 个结果')
+  await expect(page.locator('[data-search-scope]')).toHaveValue('all')
+  await expect(page.locator('[data-search-scope-counts]')).toContainText('本地 1')
+
+  await page.locator('[data-search-scope]').selectOption('remote')
+  await expect(rows).toHaveCount(1)
+  await expect(rows.first()).toHaveAttribute('data-result-source', 'remote')
+  await expect(rows.first()).toContainText('v3')
+  await expect(page.locator('[data-search-scope-counts]')).toContainText('本地 1')
+
+  await page.locator('[data-search-scope]').selectOption('imported')
+  await expect(rows).toHaveCount(1)
+  await expect(rows.first()).toContainText('收藏夹')
+  await expect(rows.first().locator('[data-result-action="imports"]')).toBeVisible()
+})
+
+test('global search locates local directories and remote space folders', async ({ page }) => {
+  await mockTauri(page, {
+    remote: true,
+    localItems: [
+      { name: 'deep', path: '/Docs/deep', kind: 'folder' },
+      { name: 'report-spec.pdf', path: '/Docs/deep/report-spec.pdf', kind: 'file', size: 4096 },
+    ],
+    searchItems: [
+      { source: 'local', name: 'report-spec.pdf', path: '/Docs/deep/report-spec.pdf', size: 4096 },
+      { source: 'remote', name: 'video.mp4', path: '/Docs/video.mp4', version: 1 },
+    ],
+  })
+  await page.goto('/')
+  await page.locator('#file-search').fill('report')
+  await page.locator('#file-search').press('Enter')
+  await expect(page.locator('[data-search-results] [data-result-source="local"]')).toHaveCount(1)
+  await page.locator('[data-search-results] [data-result-action="locate"]').click()
+
+  await expect(page.locator('[data-main-panel="files"]')).toBeVisible()
+  await expect(page.locator('[data-main-panel="search"]')).toBeHidden()
+  await expect(page.locator('#file-search')).toHaveValue('')
+  await expect(page.locator('[data-page-title]')).toHaveText('deep')
+  const localRow = page.locator('tbody tr[data-path="/Docs/deep/report-spec.pdf"]')
+  await expect(localRow).toBeVisible()
+  await expect(localRow).toHaveClass(/is-located/)
+
+  await page.locator('#file-search').fill('video')
+  await page.locator('#file-search').press('Enter')
+  await expect(page.locator('[data-search-results] [data-result-source="remote"]')).toHaveCount(1)
+  await page.locator('[data-search-results] [data-result-action="locate"]').click()
+  await expect(page.locator('tbody tr[data-path="/Docs/video.mp4"]')).toBeVisible()
+  await expect(page.locator('[data-breadcrumb]')).toContainText('远端空间')
+})
+
+test('opening preview from global search records a recent file entry', async ({ page }) => {
+  await mockTauri(page, {
+    remote: true,
+    searchItems: [{ source: 'remote', name: 'video.mp4', path: '/Docs/video.mp4', version: 1 }],
+  })
+  await page.goto('/')
+  await page.locator('#file-search').fill('video')
+  await page.locator('#file-search').press('Enter')
+  await expect(page.locator('[data-search-results] [data-result-source="remote"]')).toHaveCount(1)
+  await page.locator('[data-search-results] [data-result-action="actions"]').click()
+  await expect(page.locator('#actions-dialog')).toBeVisible()
+  await page.locator('#actions-dialog [data-file-action="preview"]').click()
+  await expect(page.locator('#preview-dialog')).toBeVisible()
+  await expect.poll(async () => page.evaluate(() => window.__testState.calls
+    .filter((call: { cmd: string }) => call.cmd === 'record_recent_file')
+    .map((call: { args: Record<string, unknown> }) => call.args))).toEqual([
+    expect.objectContaining({ path: '/Docs/video.mp4', source: 'remote', action: 'preview' }),
+  ])
+})
+
+test('version timeline opens from file actions, downloads specific versions and restores trash copies', async ({ page }) => {
+  await mockTauri(page, {
+    searchItems: [{ source: 'remote', name: 'report.pdf', path: '/Docs/report.pdf', version: 3 }],
+    timelineRemote: [
+      { path: '/Docs/report.pdf', version: 3, message_id: 33 },
+      { path: '/Docs/report.pdf', version: 2, message_id: 22 },
+      { path: '/Docs/report.pdf', version: 1, message_id: 11 },
+    ],
+    timelineTrash: [{ id: 55, original_path: '/Docs/report.pdf', name: 'report.pdf', kind: 'file', size: 1024, sha256: 'a'.repeat(64), deleted_at: 1700005000 }],
+    timelineStaged: { id: 9, path: '/Docs/report.pdf', size: 2048, state: 'dirty', updated_at: 1700005100 },
+    dialogQueue: ['C:\\out\\report-v2.pdf'],
+  })
+  await page.goto('/')
+  await page.locator('#file-search').fill('report')
+  await page.locator('#file-search').press('Enter')
+  await page.locator('[data-search-results] [data-result-action="actions"]').click()
+  await expect(page.locator('#actions-dialog')).toBeVisible()
+  await page.locator('#actions-dialog [data-file-action="versions"]').click()
+
+  await expect(page.locator('[data-main-panel="recovery"]')).toBeVisible()
+  await expect(page.locator('[data-main-panel="search"]')).toBeHidden()
+  await expect(page.locator('a[data-main-nav="recovery"]')).toHaveAttribute('aria-current', 'page')
+  await expect(page.locator('[data-timeline-path]')).toHaveValue('/Docs/report.pdf')
+  const versionRows = page.locator('[data-timeline-remote] [data-remote-version]')
+  await expect(versionRows).toHaveCount(3)
+  await expect(page.locator('[data-timeline-remote] .version-timeline-row').first()).toHaveAttribute('data-remote-version', '3')
+  await expect(page.locator('[data-timeline-draft]')).toBeVisible()
+  await expect(page.locator('[data-timeline-trash] .version-timeline-row')).toHaveCount(1)
+
+  await page.locator('[data-version-download="2"]').click()
+  const risk = page.locator('#risk-dialog')
+  await expect(risk).toBeVisible()
+  await risk.locator('[data-risk-confirm]').click()
+  await expect.poll(async () => page.evaluate(() => window.__testState.calls
+    .filter((call: { cmd: string }) => call.cmd === 'remote_download_start')
+    .map((call: { args: Record<string, unknown> }) => call.args))).toEqual([
+    expect.objectContaining({ path: '/Docs/report.pdf', version: 2, destination: 'C:\\out\\report-v2.pdf' }),
+  ])
+
+  await page.locator('[data-timeline-trash] [data-trash-timeline-restore="original"]').click()
+  await expect.poll(async () => page.evaluate(() => window.__testState.calls.some((call: { cmd: string; args?: { id?: number } }) => call.cmd === 'trash_restore' && call.args?.id === 55))).toBe(true)
+  await expect(page.locator('[data-timeline-trash] .version-timeline-row')).toHaveCount(0)
+})
+
+test('recovery center verifies and restores content backups with inline reports', async ({ page }) => {
+  await mockTauri(page, {
+    dialogQueue: ['D:\\backup-dir', 'D:\\backup-dir'],
+    verifyReport: {
+      valid: false,
+      files: 10,
+      bytes: 1024,
+      mismatches: ['/Docs/bad.bin'],
+      missing: ['/Docs/lost.bin'],
+      remote_only_references: 1,
+    },
+  })
+  await page.goto('/')
+  await page.locator('a[data-main-nav="recovery"]').click()
+  await expect(page.locator('[data-main-panel="recovery"]')).toBeVisible()
+  await expect(page.locator('[data-recovery-audit-list]')).toContainText('暂无审计记录')
+
+  await page.locator('[data-recovery-action="verify-backup"]').click()
+  const report = page.locator('[data-backup-report]')
+  await expect(report).toBeVisible()
+  await expect(report).toHaveClass(/is-error/)
+  await expect(report).toContainText('校验未通过')
+  await expect(report).toContainText('/Docs/bad.bin')
+  await expect(report).toContainText('/Docs/lost.bin')
+
+  await page.locator('[data-recovery-action="restore-backup"]').click()
+  const risk = page.locator('#risk-dialog')
+  await expect(risk).toBeVisible()
+  await expect(risk.locator('[data-risk-ack-wrap]')).toBeVisible()
+  await risk.locator('[data-risk-ack]').check()
+  await risk.locator('[data-risk-confirm]').click()
+  await expect(report).not.toHaveClass(/is-error/)
+  await expect(report).toContainText('新恢复 5 个')
+  await expect.poll(async () => page.evaluate(() => window.__testState.calls
+    .filter((call: { cmd: string }) => call.cmd === 'content_backup_restore')
+    .map((call: { args: Record<string, unknown> }) => call.args))).toEqual([
+    expect.objectContaining({ directory: 'D:\\backup-dir' }),
+  ])
+})
+
+test('recovery center inspects and queues recovery package restores', async ({ page }) => {
+  await mockTauri(page, {
+    dialogQueue: ['C:\\pkg.json', 'C:\\pkg.json', 'C:\\restore-out'],
+  })
+  await page.goto('/')
+  await page.locator('a[data-main-nav="recovery"]').click()
+  await page.locator('[data-recovery-action="inspect-package"]').click()
+  const report = page.locator('[data-recovery-package-report]')
+  await expect(report).toContainText('3 个文件引用')
+  await expect(report).toContainText('2 个目录')
+
+  await page.locator('[data-recovery-action="restore-package"]').click()
+  const risk = page.locator('#risk-dialog')
+  await expect(risk).toBeVisible()
+  await risk.locator('[data-risk-confirm]').click()
+  await expect.poll(async () => page.evaluate(() => window.__testState.calls
+    .filter((call: { cmd: string }) => call.cmd === 'remote_restore_start')
+    .map((call: { args: Record<string, unknown> }) => call.args))).toEqual([
+    expect.objectContaining({ package: 'C:\\pkg.json', destination: 'C:\\restore-out' }),
+  ])
+  await expect(report).toContainText('已加入队列')
 })

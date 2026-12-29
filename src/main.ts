@@ -249,7 +249,41 @@ type TaskStatusFilter = 'all' | 'active' | 'paused' | 'failed' | 'completed' | '
 type TaskSourceFilter = 'all' | 'remote' | 'local'
 type TaskCounts = { all: number; active: number; paused: number; failed: number; completed: number; cancelled: number }
 type TaskPage = { items: LocalTaskItem[]; offset: number; limit: number; total: number; counts: TaskCounts; running: number[] }
-type MainPage = 'files' | 'tasks' | 'trash' | 'sync'
+type MainPage = 'files' | 'tasks' | 'trash' | 'sync' | 'recent' | 'search' | 'recovery'
+type FileVersionTimeline = {
+  path: string
+  remote: RemoteVersion[]
+  trash: TrashEntry[]
+  staged?: { id: number; path: string; size: number; state: string; updated_at: number } | null
+}
+type SearchScope = 'all' | 'local' | 'remote' | 'imported'
+type FileResultSource = 'local' | 'remote' | 'imported'
+type FileResultItem = {
+  source: FileResultSource
+  name: string
+  path: string
+  size?: number | null
+  staging_state?: string | null
+  version?: number | null
+  import_id?: number | null
+  source_title?: string | null
+  status?: string | null
+  timestamp?: number | null
+  last_at?: number | null
+  last_action?: string | null
+}
+type GlobalSearchPage = {
+  query: string
+  scope: SearchScope
+  offset: number
+  limit: number
+  total: number
+  local_total: number
+  remote_total: number
+  imported_total: number
+  items: FileResultItem[]
+}
+type RecentFilePage = { offset: number; limit: number; total: number; items: FileResultItem[] }
 type LocalCatalogueItem = { name: string; path: string; kind: 'folder' | 'file'; size?: number; staging_state?: string }
 type LocalDirectoryPage = { path: string; offset: number; limit: number; total: number; items: LocalCatalogueItem[] }
 type LocalSearchResults = { query: string; limit: number; total: number; items: LocalCatalogueItem[] }
@@ -257,7 +291,7 @@ type LocalOverview = { directories: number; files: number; staging: number; task
 
 type RemoteSpace = { space_id: string; account_id: number; chat_id: number; directory_count: number }
 type DirectoryBinding = { space_id: string; directory_id: string; name: string; logical_path: string; chat_id: number; topic_id: number; account_id: number }
-type RemoteVersion = { path: string; version: number; chat_id: number; message_id: number; sha256: string; content_sha256: string; multipart: boolean }
+type RemoteVersion = { path: string; version: number; chat_id: number; message_id: number; sha256: string; content_sha256: string; multipart: boolean; encrypted?: boolean }
 
 type UiSettings = {
   locale: 'auto' | 'zh-CN' | 'en'
@@ -364,6 +398,22 @@ let rangeTarget: FileRow | undefined
 let syncProfiles: SyncProfile[] = []
 let syncPreview: { profileId: number; plan: SyncPlan } | null = null
 let syncConflictCenter: SyncConflictCenter = { pending: [], history: [] }
+let recentFilePage: RecentFilePage | null = null
+let recentFileOffset = 0
+let recentFileSignature = ''
+let recentFileToken = 0
+const RECENT_FILE_PAGE_SIZE = 30
+let globalSearchScope: SearchScope = 'all'
+let globalSearchQuery = ''
+let globalSearchPage: GlobalSearchPage | null = null
+let globalSearchOffset = 0
+let globalSearchSignature = ''
+let globalSearchToken = 0
+let globalSearchTimer: number | undefined
+const GLOBAL_SEARCH_PAGE_SIZE = 50
+let versionTimeline: FileVersionTimeline | null = null
+let timelinePath = ''
+let timelineToken = 0
 let snapshotWatches: SyncSnapshotWatch[] = []
 let auditSchedules: BackupAuditSchedule[] = []
 let winfspStatus: WinfspStatus = {}
@@ -1042,6 +1092,10 @@ function updateRows() {
       summary.textContent = t('summary.local', { count: localDirectory.total, completed: localTaskCompleted })
     }
   }
+  const globalSearchLink = document.querySelector<HTMLButtonElement>('[data-open-global-search]')
+  if (globalSearchLink) {
+    globalSearchLink.hidden = !(Boolean(invoke) && !activeSpaceId && currentLocalView === 'search' && Boolean(localSearch.query))
+  }
   renderPager()
   updateSelection()
   updateTransfers()
@@ -1617,19 +1671,23 @@ function openFileActions(row: FileRow) {
         <button class="setting-button" type="button" data-file-action="download">${escapeHtml(t('fileActions.downloadTo'))}<span>${escapeHtml(t('fileActions.downloadToSub'))}</span></button>
         <button class="setting-button" type="button" data-file-action="explorer">${escapeHtml(t('fileActions.openExplorer'))}<span>${escapeHtml(t('fileActions.openExplorerSub'))}</span></button>
         <button class="setting-button" type="button" data-file-action="range">${escapeHtml(t('fileActions.rangeRead'))}<span>${escapeHtml(t('fileActions.rangeReadSub'))}</span></button>
+        <button class="setting-button" type="button" data-file-action="versions">${escapeHtml(t('fileActions.versions'))}<span>${escapeHtml(t('fileActions.versionsSub'))}</span></button>
       </div>`
     body.querySelector<HTMLButtonElement>('[data-file-action="preview"]')?.addEventListener('click', () => { dialog.close(); void openPreview(row) })
     body.querySelector<HTMLButtonElement>('[data-file-action="download"]')?.addEventListener('click', () => { dialog.close(); confirmDownloadRemote(row) })
     body.querySelector<HTMLButtonElement>('[data-file-action="explorer"]')?.addEventListener('click', () => { dialog.close(); confirmOpenRemote(row) })
     body.querySelector<HTMLButtonElement>('[data-file-action="range"]')?.addEventListener('click', () => { dialog.close(); openRangeDialog(row) })
+    body.querySelector<HTMLButtonElement>('[data-file-action="versions"]')?.addEventListener('click', () => { dialog.close(); openVersionTimeline(row.path) })
   } else {
     const canUpload = row.stagingState !== undefined && row.stagingState !== 'uploaded'
     body.innerHTML = `<div class="settings-inline">
       <button class="setting-button" type="button" data-file-action="local">${escapeHtml(t('fileActions.localOpen'))}<span>${escapeHtml(t('fileActions.localOpenSub'))}</span></button>
       ${canUpload ? `<button class="setting-button" type="button" data-file-action="upload-pending">${escapeHtml(t('fileActions.uploadPending'))}<span>${escapeHtml(t('fileActions.uploadPendingSub'))}</span></button>` : ''}
+      <button class="setting-button" type="button" data-file-action="versions">${escapeHtml(t('fileActions.versions'))}<span>${escapeHtml(t('fileActions.versionsSub'))}</span></button>
     </div>`
     body.querySelector<HTMLButtonElement>('[data-file-action="local"]')?.addEventListener('click', () => { dialog.close(); void openLocalInExplorer(row) })
     body.querySelector<HTMLButtonElement>('[data-file-action="upload-pending"]')?.addEventListener('click', () => { dialog.close(); confirmPendingUpload(row) })
+    body.querySelector<HTMLButtonElement>('[data-file-action="versions"]')?.addEventListener('click', () => { dialog.close(); openVersionTimeline(row.path) })
   }
   dialog.showModal()
 }
@@ -1715,6 +1773,12 @@ async function openPreview(row: FileRow) {
   if (body) body.innerHTML = `<p class="space-empty">${escapeHtml(t('common.loading'))}</p>`
   dialog.showModal()
   const dataDir = await repositoryRoot()
+  void invoke('record_recent_file', {
+    dataDir,
+    path: row.path,
+    source: row.remote ? 'remote' : 'local',
+    action: 'preview',
+  }).catch(() => {})
   if (!body) return
   const showFailure = () => {
     if (dialog.open) body.innerHTML = `<p class="space-empty">${escapeHtml(t('preview.failed'))}</p>`
@@ -2748,6 +2812,13 @@ function rerender() {
   if (activeMainPage === 'tasks') void loadTaskCenter()
   else if (activeMainPage === 'trash') void loadTrash()
   else if (activeMainPage === 'sync') void loadSyncCenter()
+  else if (activeMainPage === 'recent') void loadRecentFiles()
+  else if (activeMainPage === 'search') void runGlobalSearch()
+  else if (activeMainPage === 'recovery') {
+    void loadTimelineOptions()
+    void loadRecoveryAuditPreview()
+    if (timelinePath) void loadVersionTimeline(timelinePath)
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -2779,6 +2850,13 @@ function switchMainPage(page: MainPage, options?: { load?: boolean }) {
     void loadTrash()
   } else if (page === 'sync') {
     void loadSyncCenter()
+  } else if (page === 'recent') {
+    void loadRecentFiles()
+  } else if (page === 'search') {
+    void runGlobalSearch()
+  } else if (page === 'recovery') {
+    void loadTimelineOptions()
+    void loadRecoveryAuditPreview()
   }
 }
 
@@ -3236,9 +3314,11 @@ function render() {
         <aside class="sidebar" aria-label="${escapeHtml(t('nav.primary'))}">
           <nav class="primary-nav">
             <a class="nav-item active" href="#files" data-main-nav="files" aria-current="page">${icon('files')}<span>${escapeHtml(t('nav.files'))}</span></a>
+            <a class="nav-item" href="#recent" data-main-nav="recent">${icon('clock')}<span>${escapeHtml(t('nav.recent'))}</span></a>
             <a class="nav-item" href="#task-center" data-main-nav="tasks">${icon('transfer')}<span>${escapeHtml(t('nav.tasks'))}</span><span class="nav-count" id="nav-task-count">0</span></a>
             <a class="nav-item" href="#trash" data-main-nav="trash">${icon('trash')}<span>${escapeHtml(t('nav.trash'))}</span></a>
             <a class="nav-item" href="#sync" data-main-nav="sync">${icon('download')}<span>${escapeHtml(t('nav.sync'))}</span></a>
+            <a class="nav-item" href="#recovery" data-main-nav="recovery">${icon('clock')}<span>${escapeHtml(t('nav.recovery'))}</span></a>
           </nav>
           <nav class="secondary-nav" aria-label="${escapeHtml(t('nav.secondary'))}"><a class="nav-item" href="#settings">${icon('settings')}<span>${escapeHtml(t('nav.settings'))}</span></a></nav>
           <div class="storage-summary"><div class="storage-heading"><span>${escapeHtml(t('settings.cache.title'))}</span><strong data-storage-value>—</strong></div><div class="storage-track"><span data-storage-bar style="width:0%"></span></div><p data-storage-note>${escapeHtml(t('common.loading'))}</p></div>
@@ -3257,7 +3337,7 @@ function render() {
             <div class="account-banner-actions"><button class="button secondary" type="button" data-account-export>${escapeHtml(t('banner.export'))}</button><button class="icon-button" type="button" data-account-dismiss aria-label="${escapeHtml(t('banner.dismiss'))}">${icon('close')}</button></div>
           </section>
           <div class="breadcrumb" aria-label="${escapeHtml(t('breadcrumb.aria'))}" data-breadcrumb></div>
-          <div class="page-heading"><div><h1 data-page-title>${escapeHtml(t('breadcrumb.localRoot'))}</h1><p data-page-summary>${escapeHtml(t('common.loading'))}</p></div><div class="heading-actions"><button class="button secondary" type="button" id="new-folder-button">${icon('folder')}${escapeHtml(t('actions.newFolder'))}</button><button class="button primary" type="button" id="upload-button">${icon('upload')}<span data-upload-label>${escapeHtml(t('actions.uploadLocal'))}</span></button><button class="button secondary" type="button" id="refresh-remote-button" hidden>${icon('transfer')}${escapeHtml(t('actions.refreshRemote'))}</button><input id="file-picker" class="sr-only" type="file" multiple /></div></div>
+          <div class="page-heading"><div><h1 data-page-title>${escapeHtml(t('breadcrumb.localRoot'))}</h1><p data-page-summary>${escapeHtml(t('common.loading'))}</p><button class="button secondary search-results-link" type="button" data-open-global-search hidden>${escapeHtml(t('searchPage.openResults'))}</button></div><div class="heading-actions"><button class="button secondary" type="button" id="new-folder-button">${icon('folder')}${escapeHtml(t('actions.newFolder'))}</button><button class="button primary" type="button" id="upload-button">${icon('upload')}<span data-upload-label>${escapeHtml(t('actions.uploadLocal'))}</span></button><button class="button secondary" type="button" id="refresh-remote-button" hidden>${icon('transfer')}${escapeHtml(t('actions.refreshRemote'))}</button><input id="file-picker" class="sr-only" type="file" multiple /></div></div>
           <section class="browser-panel" aria-labelledby="file-list-heading">
             <div class="toolbar"><div class="selection-label"><input type="checkbox" id="select-all" aria-label="${escapeHtml(t('table.selectAll'))}" /> <span id="selection-count">${escapeHtml(t('table.selected', { count: 0 }))}</span></div><div class="toolbar-actions"><button class="toolbar-button" type="button" id="sort-name">${escapeHtml(t('table.sortName'))} ${icon('chevron')}</button><button class="toolbar-icon active" type="button" aria-label="${escapeHtml(t('table.listView'))}">${icon('list')}</button><button class="toolbar-icon" type="button" aria-label="${escapeHtml(t('table.gridView'))}">${icon('grid')}</button></div></div>
             <div class="table-wrapper" tabindex="0" role="region" aria-labelledby="file-list-heading"><h2 id="file-list-heading" class="sr-only">${escapeHtml(t('table.caption'))}</h2><table><caption class="sr-only">${escapeHtml(t('table.caption'))}</caption><colgroup><col class="col-name" /><col class="col-modified" /><col class="col-size" /><col class="col-status" /><col class="col-action" /></colgroup><thead><tr><th scope="col">${escapeHtml(t('table.name'))}</th><th scope="col">${escapeHtml(t('table.modified'))}</th><th scope="col" class="numeric">${escapeHtml(t('table.size'))}</th><th scope="col">${escapeHtml(t('table.status'))}</th><th scope="col"><span class="sr-only">${escapeHtml(t('table.actions'))}</span></th></tr></thead><tbody>${renderRows()}</tbody></table></div>
@@ -3322,6 +3402,91 @@ function render() {
               <div class="sync-conflict-pending" data-sync-conflict-pending><p class="space-empty">${escapeHtml(t('syncCenter.loading'))}</p></div>
               <div class="sync-history-heading"><h3>${escapeHtml(t('syncCenter.conflictHistory'))}</h3></div>
               <div class="trash-list sync-history-list" data-sync-conflict-history><p class="space-empty">${escapeHtml(t('syncCenter.loading'))}</p></div>
+            </section>
+          </section>
+          <section class="main-panel recent-panel" data-main-panel="recent" hidden aria-labelledby="recent-title">
+            <div class="page-heading recent-heading">
+              <div><h1 id="recent-title">${escapeHtml(t('recentPage.title'))}</h1><p data-recent-summary aria-live="polite">${escapeHtml(t('recentPage.loading'))}</p></div>
+              <div class="heading-actions"><button class="button secondary" type="button" data-recent-refresh>${icon('refresh')}${escapeHtml(t('common.refresh'))}</button><button class="button danger" type="button" data-recent-clear>${escapeHtml(t('recentPage.clear'))}</button></div>
+            </div>
+            <section class="browser-panel recent-panel-card" aria-labelledby="recent-title">
+              <p class="recent-hint">${escapeHtml(t('recentPage.hint'))}</p>
+              <ul class="file-result-list" data-recent-list></ul>
+              <div class="toolbar task-pager" data-recent-pager hidden>
+                <span class="selection-label" data-recent-page-status aria-live="polite"></span>
+                <div class="toolbar-actions"><button class="button secondary" type="button" data-recent-prev>${escapeHtml(t('pagination.prev'))}</button><button class="button secondary" type="button" data-recent-next>${escapeHtml(t('pagination.next'))}</button></div>
+              </div>
+            </section>
+          </section>
+          <section class="main-panel search-results-panel" data-main-panel="search" hidden aria-labelledby="search-results-title">
+            <div class="page-heading search-results-heading">
+              <div><h1 id="search-results-title">${escapeHtml(t('searchPage.title'))}</h1><p data-search-summary aria-live="polite">${escapeHtml(t('searchPage.prompt'))}</p></div>
+              <div class="heading-actions"><button class="button secondary" type="button" data-search-refresh>${icon('refresh')}${escapeHtml(t('common.refresh'))}</button></div>
+            </div>
+            <section class="browser-panel search-results-panel-card" aria-labelledby="search-results-title">
+              <div class="search-toolbar">
+                <label class="search-field"><span>${escapeHtml(t('searchPage.queryLabel'))}</span><input type="search" data-search-query value="${escapeHtml(globalSearchQuery)}" placeholder="${escapeHtml(t('searchPage.placeholder'))}" autocomplete="off" spellcheck="false" /></label>
+                <label class="search-field"><span>${escapeHtml(t('searchPage.scopeLabel'))}</span><select data-search-scope>${(['all', 'local', 'remote', 'imported'] as SearchScope[]).map((scope) => `<option value="${scope}"${globalSearchScope === scope ? ' selected' : ''}>${escapeHtml(t(`searchPage.scope.${scope}` as Parameters<typeof t>[0]))}</option>`).join('')}</select></label>
+                <span class="search-scope-counts" data-search-scope-counts></span>
+              </div>
+              <ul class="file-result-list" data-search-results></ul>
+              <div class="toolbar task-pager" data-search-pager hidden>
+                <span class="selection-label" data-search-page-status aria-live="polite"></span>
+                <div class="toolbar-actions"><button class="button secondary" type="button" data-search-prev>${escapeHtml(t('pagination.prev'))}</button><button class="button secondary" type="button" data-search-next>${escapeHtml(t('pagination.next'))}</button></div>
+              </div>
+            </section>
+          </section>
+          <section class="main-panel recovery-page-panel" data-main-panel="recovery" hidden aria-labelledby="recovery-page-title">
+            <div class="page-heading recovery-heading">
+              <div><h1 id="recovery-page-title">${escapeHtml(t('recoveryPage.title'))}</h1><p>${escapeHtml(t('recoveryPage.subtitle'))}</p></div>
+              <div class="heading-actions"><button class="button secondary" type="button" data-recovery-settings>${escapeHtml(t('recoveryPage.openSettings'))}</button><button class="button secondary" type="button" data-recovery-refresh>${icon('refresh')}${escapeHtml(t('common.refresh'))}</button></div>
+            </div>
+            <section class="browser-panel recovery-card" aria-labelledby="timeline-section-title">
+              <div class="sync-section-heading"><h2 id="timeline-section-title">${escapeHtml(t('recoveryPage.versionsTitle'))}</h2><span class="sync-section-count" data-timeline-summary></span></div>
+              <div class="timeline-toolbar">
+                <label class="search-field"><span>${escapeHtml(t('recoveryPage.pathLabel'))}</span><input type="text" data-timeline-path list="timeline-path-list" value="${escapeHtml(timelinePath)}" placeholder="${escapeHtml(t('recoveryPage.pathPlaceholder'))}" autocomplete="off" spellcheck="false" /></label>
+                <datalist id="timeline-path-list" data-timeline-options></datalist>
+                <button class="button primary" type="button" data-timeline-load>${escapeHtml(t('recoveryPage.loadTimeline'))}</button>
+              </div>
+              <p class="timeline-note">${escapeHtml(t('recoveryPage.timelineNote'))}</p>
+              <p class="timeline-status" data-timeline-status aria-live="polite">${escapeHtml(t('recoveryPage.timelineEmpty'))}</p>
+              <div class="staged-draft-banner" data-timeline-draft hidden></div>
+              <div class="timeline-group" data-timeline-remote-group hidden>
+                <h3 class="timeline-group-title">${escapeHtml(t('recoveryPage.remoteVersions'))}</h3>
+                <ul class="file-result-list" data-timeline-remote></ul>
+              </div>
+              <div class="timeline-group" data-timeline-trash-group hidden>
+                <h3 class="timeline-group-title">${escapeHtml(t('recoveryPage.trashVersions'))}</h3>
+                <ul class="file-result-list" data-timeline-trash></ul>
+              </div>
+            </section>
+            <section class="browser-panel recovery-card" aria-labelledby="recovery-center-title">
+              <div class="sync-section-heading"><h2 id="recovery-center-title">${escapeHtml(t('recoveryPage.centerTitle'))}</h2></div>
+              <div class="recovery-subsection">
+                <h3>${escapeHtml(t('recoveryPage.packageTitle'))}</h3>
+                <p class="recovery-hint">${escapeHtml(t('recoveryPage.packageHint'))}</p>
+                <div class="recovery-actions">
+                  <button class="button secondary" type="button" data-recovery-action="export-package">${escapeHtml(t('recoveryPage.exportPackage'))}</button>
+                  <button class="button secondary" type="button" data-recovery-action="inspect-package">${escapeHtml(t('recoveryPage.inspectPackage'))}</button>
+                  <button class="button primary" type="button" data-recovery-action="restore-package">${escapeHtml(t('recoveryPage.restorePackage'))}</button>
+                </div>
+                <div class="recovery-report" data-recovery-package-report hidden role="status"></div>
+              </div>
+              <div class="recovery-subsection">
+                <h3>${escapeHtml(t('recoveryPage.backupTitle'))}</h3>
+                <p class="recovery-hint">${escapeHtml(t('recoveryPage.backupHint'))}</p>
+                <div class="recovery-actions">
+                  <button class="button secondary" type="button" data-recovery-action="coverage">${escapeHtml(t('recoveryPage.coverage'))}</button>
+                  <button class="button secondary" type="button" data-recovery-action="export-backup">${escapeHtml(t('recoveryPage.exportBackup'))}</button>
+                  <button class="button secondary" type="button" data-recovery-action="verify-backup">${escapeHtml(t('recoveryPage.verifyBackup'))}</button>
+                  <button class="button danger" type="button" data-recovery-action="restore-backup">${escapeHtml(t('recoveryPage.restoreBackup'))}</button>
+                </div>
+                <div class="recovery-report" data-backup-report hidden role="status"></div>
+              </div>
+              <div class="recovery-subsection">
+                <div class="sync-section-heading"><h3 class="recovery-sub-heading">${escapeHtml(t('recoveryPage.auditTitle'))}</h3><span class="sync-section-count" data-recovery-audit-count></span></div>
+                <div class="trash-list" data-recovery-audit-list></div>
+              </div>
             </section>
           </section>
         </main>
@@ -3995,7 +4160,7 @@ function bindInteractions() {
     link.addEventListener('click', (event) => {
       event.preventDefault()
       const page = link.dataset.mainNav
-      if (page === 'files' || page === 'tasks' || page === 'trash' || page === 'sync') switchMainPage(page)
+      if (page === 'files' || page === 'tasks' || page === 'trash' || page === 'sync' || page === 'recent' || page === 'search' || page === 'recovery') switchMainPage(page)
     })
   })
   document.querySelector<HTMLButtonElement>('.avatar')?.addEventListener('click', () => openSettingsDialog())
@@ -4035,6 +4200,15 @@ function bindInteractions() {
     localSearchTimer = window.setTimeout(() => {
       void loadLocalSearch(query)
     }, 120)
+  })
+  search?.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter') return
+    event.preventDefault()
+    openGlobalSearchPage(search.value.trim())
+  })
+  document.querySelector<HTMLButtonElement>('[data-open-global-search]')?.addEventListener('click', () => {
+    const value = document.querySelector<HTMLInputElement>('#file-search')?.value.trim() ?? ''
+    openGlobalSearchPage(value)
   })
   document.querySelector<HTMLButtonElement>('[data-page-prev]')?.addEventListener('click', () => {
     if (activeSpaceId || currentLocalView !== 'directory' || localDirectory.offset <= 0) return
@@ -4107,6 +4281,8 @@ function bindInteractions() {
   bindTaskCenterPanel()
   bindTrashPanel()
   bindSyncCenterPanel()
+  bindRecentSearchPanels()
+  bindRecoveryPanel()
 }
 
 // Delegated handlers are attached once per shell render: task rows and trash rows
@@ -4243,6 +4419,102 @@ function bindSyncCenterPanel() {
       if (Number.isFinite(profileId) && relativePath !== '' && (raw === 'keep_local' || raw === 'keep_remote' || raw === 'both')) {
         void resolveSyncConflict(profileId, relativePath, raw)
       }
+    }
+  })
+}
+
+function bindRecentSearchPanels() {
+  const recentPanel = document.querySelector<HTMLElement>('[data-main-panel="recent"]')
+  recentPanel?.addEventListener('click', (event) => {
+    if (!(event.target instanceof Element)) return
+    const button = event.target.closest<HTMLButtonElement>('button')
+    if (!button || button.disabled || !recentPanel.contains(button)) return
+    if (button.dataset.recentRefresh !== undefined) {
+      void loadRecentFiles()
+      return
+    }
+    if (button.dataset.recentClear !== undefined) {
+      confirmClearRecentFiles()
+      return
+    }
+    if (button.dataset.recentPrev !== undefined) {
+      recentFileOffset = Math.max(0, recentFileOffset - RECENT_FILE_PAGE_SIZE)
+      void loadRecentFiles()
+      return
+    }
+    if (button.dataset.recentNext !== undefined) {
+      if (recentFilePage && recentFileOffset + RECENT_FILE_PAGE_SIZE < recentFilePage.total) {
+        recentFileOffset += RECENT_FILE_PAGE_SIZE
+        void loadRecentFiles()
+      }
+      return
+    }
+    const indexAttr = button.dataset.resultIndex
+    if (indexAttr !== undefined) {
+      const item = recentFilePage?.items[Number(indexAttr)]
+      if (!item) return
+      handleResultAction(item, button.dataset.resultAction ?? 'locate')
+    }
+  })
+
+  const searchPanel = document.querySelector<HTMLElement>('[data-main-panel="search"]')
+  searchPanel?.addEventListener('click', (event) => {
+    if (!(event.target instanceof Element)) return
+    const button = event.target.closest<HTMLButtonElement>('button')
+    if (!button || button.disabled || !searchPanel.contains(button)) return
+    if (button.dataset.searchRefresh !== undefined) {
+      void runGlobalSearch()
+      return
+    }
+    if (button.dataset.searchPrev !== undefined) {
+      globalSearchOffset = Math.max(0, globalSearchOffset - GLOBAL_SEARCH_PAGE_SIZE)
+      void runGlobalSearch()
+      return
+    }
+    if (button.dataset.searchNext !== undefined) {
+      if (globalSearchPage && globalSearchOffset + GLOBAL_SEARCH_PAGE_SIZE < globalSearchPage.total) {
+        globalSearchOffset += GLOBAL_SEARCH_PAGE_SIZE
+        void runGlobalSearch()
+      }
+      return
+    }
+    const indexAttr = button.dataset.resultIndex
+    if (indexAttr !== undefined) {
+      const item = globalSearchPage?.items[Number(indexAttr)]
+      if (!item) return
+      handleResultAction(item, button.dataset.resultAction ?? 'locate')
+    }
+  })
+  searchPanel?.addEventListener('input', (event) => {
+    const target = event.target
+    if (!(target instanceof HTMLInputElement) || !target.matches('[data-search-query]')) return
+    globalSearchQuery = target.value
+    const topbarInput = document.querySelector<HTMLInputElement>('#file-search')
+    if (topbarInput) topbarInput.value = target.value
+    window.clearTimeout(globalSearchTimer)
+    globalSearchTimer = window.setTimeout(() => {
+      globalSearchOffset = 0
+      void runGlobalSearch()
+    }, 200)
+  })
+  searchPanel?.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter') return
+    const target = event.target
+    if (target instanceof HTMLInputElement && target.matches('[data-search-query]')) {
+      event.preventDefault()
+      window.clearTimeout(globalSearchTimer)
+      globalSearchOffset = 0
+      void runGlobalSearch()
+    }
+  })
+  searchPanel?.addEventListener('change', (event) => {
+    const target = event.target
+    if (!(target instanceof HTMLSelectElement) || !target.matches('[data-search-scope]')) return
+    const value = target.value
+    if (value === 'all' || value === 'local' || value === 'remote' || value === 'imported') {
+      globalSearchScope = value
+      globalSearchOffset = 0
+      void runGlobalSearch()
     }
   })
 }
@@ -5082,6 +5354,702 @@ async function toggleSyncRunEntries(runId: number) {
   } catch (error) {
     target.innerHTML = `<p class="settings-hint">${escapeHtml(friendlyError(error))}</p>`
     target.hidden = false
+  }
+}
+
+function searchItemToFileRow(item: FileResultItem): FileRow {
+  if (item.source === 'remote') {
+    return {
+      name: item.name,
+      path: item.path,
+      kind: item.path.toLowerCase().endsWith('.mp4') ? 'video' : 'file',
+      modified: t('table.remoteVersion', { version: item.version ?? 1 }),
+      size: item.size != null ? formatBytes(item.size) : t('table.sizeUnknown'),
+      status: 'remote',
+      remote: true,
+    }
+  }
+  return localDirectoryRow({
+    name: item.name,
+    path: item.path,
+    kind: 'file',
+    size: item.size ?? 0,
+    staging_state: item.staging_state ?? undefined,
+  })
+}
+
+function fileResultRowsMarkup(items: FileResultItem[]) {
+  return items.map((item, index) => {
+    const meta: string[] = []
+    meta.push(item.size != null ? formatBytes(item.size) : t('table.sizeUnknown'))
+    if (item.source === 'remote' && item.version != null) meta.push(t('searchPage.version', { version: item.version }))
+    if (item.staging_state) meta.push(stagedLabel(item.staging_state))
+    if (item.source === 'imported') {
+      if (item.source_title) meta.push(t('searchPage.fromChat', { title: item.source_title }))
+      if (item.status && ['available', 'missing', 'inaccessible'].includes(item.status)) {
+        meta.push(t(`imports.status.${item.status}` as Parameters<typeof t>[0]))
+      }
+      if (item.timestamp) meta.push(formatTrashTime(item.timestamp))
+    }
+    if (item.last_at != null) {
+      const actionKey = item.last_action === 'preview'
+        ? 'recentPage.action.preview'
+        : item.last_action === 'download'
+          ? 'recentPage.action.download'
+          : 'recentPage.action.open'
+      meta.push(`${t('recentPage.timeLabel')}: ${t(actionKey)} · ${formatTrashTime(item.last_at)}`)
+    }
+    const sourceLabel = t(`searchPage.source.${item.source}` as Parameters<typeof t>[0])
+    const buttons = item.source === 'imported'
+      ? `<button class="button secondary" type="button" data-result-index="${index}" data-result-action="imports">${escapeHtml(t('searchPage.locateImported'))}</button>`
+      : `<button class="button secondary" type="button" data-result-index="${index}" data-result-action="locate">${escapeHtml(t('searchPage.locate'))}</button><button class="button secondary" type="button" data-result-index="${index}" data-result-action="actions">${escapeHtml(t('searchPage.actions'))}</button>`
+    return `<li class="file-result-item" data-result-source="${item.source}" data-result-path="${escapeHtml(item.path)}">
+      <div class="file-result-main">
+        <div class="file-result-title"><span class="task-kind" data-source="${item.source}">${escapeHtml(sourceLabel)}</span><strong>${escapeHtml(item.name)}</strong></div>
+        <div class="file-result-path">${escapeHtml(item.path)}</div>
+        <div class="file-result-meta">${escapeHtml(meta.join(' · '))}</div>
+      </div>
+      <div class="file-result-actions">${buttons}</div>
+    </li>`
+  }).join('')
+}
+
+function handleResultAction(item: FileResultItem, action: string) {
+  if (action === 'imports') {
+    openImportedDialog()
+    return
+  }
+  if (action === 'actions') {
+    openFileActions(searchItemToFileRow(item))
+    return
+  }
+  locateFileResult(item)
+}
+
+function locateFileResult(item: FileResultItem) {
+  window.clearTimeout(localSearchTimer)
+  window.clearTimeout(globalSearchTimer)
+  const input = document.querySelector<HTMLInputElement>('#file-search')
+  if (input) input.value = ''
+  localSearch = { query: '', total: 0, items: [] }
+  const lastSlash = item.path.lastIndexOf('/')
+  const parent = lastSlash > 0 ? item.path.slice(0, lastSlash) : '/'
+  if (item.source === 'imported') {
+    openImportedDialog()
+    return
+  }
+  if (item.source === 'remote') {
+    const binding = remoteBindings
+      .filter((candidate) => item.path === candidate.logical_path || item.path.startsWith(`${candidate.logical_path}/`))
+      .sort((left, right) => right.logical_path.length - left.logical_path.length)[0]
+    activeSpaceId = binding?.space_id ?? remoteSpaces[0]?.space_id
+    currentPath = binding && parent.length < binding.logical_path.length ? binding.logical_path : parent
+    switchMainPage('files')
+    renderSpaceSwitcher()
+    applyRemoteRows()
+    window.setTimeout(() => highlightLocatedRow(item.path, currentPath, 0), 80)
+    return
+  }
+  activeSpaceId = undefined
+  switchMainPage('files')
+  navigateTo(parent)
+  window.setTimeout(() => highlightLocatedRow(item.path, parent, 0), 200)
+}
+
+function highlightLocatedRow(targetPath: string, parentPath: string, attempt: number) {
+  const row = document.querySelector<HTMLTableRowElement>(`tbody tr[data-path="${CSS.escape(targetPath)}"]`)
+  if (row && !row.hidden) {
+    row.classList.add('is-located')
+    row.scrollIntoView({ block: 'nearest' })
+    window.setTimeout(() => row.classList.remove('is-located'), 3200)
+    showNotice(t('searchPage.locatedFile', { name: fileName(targetPath) }))
+    return
+  }
+  if (attempt < 6) {
+    window.setTimeout(() => highlightLocatedRow(targetPath, parentPath, attempt + 1), 200)
+    return
+  }
+  showNotice(t('searchPage.locateFolderOnly', { path: parentPath }))
+}
+
+async function loadRecentFiles() {
+  const list = document.querySelector<HTMLElement>('[data-recent-list]')
+  if (!list) return
+  if (!invoke) {
+    list.innerHTML = `<li class="space-empty">${escapeHtml(t('notice.actionUnavailable'))}</li>`
+    setText('[data-recent-summary]', t('notice.actionUnavailable'))
+    return
+  }
+  try {
+    const token = ++recentFileToken
+    const page = await invoke<RecentFilePage>('recent_files', {
+      dataDir: await repositoryRoot(),
+      offset: recentFileOffset,
+      limit: RECENT_FILE_PAGE_SIZE,
+    })
+    if (token !== recentFileToken) return
+    recentFilePage = page
+    if (page.total === 0 && recentFileOffset > 0) {
+      recentFileOffset = 0
+      return loadRecentFiles()
+    }
+    setText('[data-recent-summary]', t('recentPage.summary', { count: page.total }))
+    const signature = JSON.stringify(page)
+    if (signature !== recentFileSignature) {
+      recentFileSignature = signature
+      list.innerHTML = page.items.length === 0
+        ? `<li class="space-empty" data-recent-empty>${escapeHtml(t('recentPage.empty'))}</li>`
+        : fileResultRowsMarkup(page.items)
+    }
+    const clear = document.querySelector<HTMLButtonElement>('[data-recent-clear]')
+    if (clear) clear.disabled = page.total === 0
+    const pager = document.querySelector<HTMLElement>('[data-recent-pager]')
+    if (pager) pager.hidden = page.total === 0
+    setText('[data-recent-page-status]', t('pagination.range', {
+      start: page.total === 0 ? 0 : page.offset + 1,
+      end: Math.min(page.offset + page.items.length, page.total),
+      total: page.total,
+    }))
+    const prev = document.querySelector<HTMLButtonElement>('[data-recent-prev]')
+    const next = document.querySelector<HTMLButtonElement>('[data-recent-next]')
+    if (prev) prev.disabled = page.offset <= 0
+    if (next) next.disabled = page.offset + page.items.length >= page.total
+  } catch (error) {
+    list.innerHTML = `<li class="space-empty">${escapeHtml(friendlyError(error))}</li>`
+    setText('[data-recent-summary]', t('recentPage.failed', { error: friendlyError(error) }))
+  }
+}
+
+function confirmClearRecentFiles() {
+  if (!invoke) return
+  openRiskDialog({
+    level: 'yellow',
+    title: t('recentPage.clearTitle'),
+    body: t('recentPage.clearBody'),
+    action: t('recentPage.clearAction'),
+    risk: t('recentPage.clearRisk'),
+    onConfirm: () => void clearRecentFiles(),
+  })
+}
+
+async function clearRecentFiles() {
+  if (!invoke) return
+  try {
+    await invoke('clear_recent_files', { dataDir: await repositoryRoot() })
+    recentFileOffset = 0
+    recentFileSignature = ''
+    showNotice(t('recentPage.clearDone'))
+    await loadRecentFiles()
+  } catch (error) {
+    showNotice(t('recentPage.failed', { error: friendlyError(error) }))
+  }
+}
+
+function openGlobalSearchPage(query: string) {
+  globalSearchQuery = query
+  globalSearchOffset = 0
+  globalSearchSignature = ''
+  const topbarInput = document.querySelector<HTMLInputElement>('#file-search')
+  if (topbarInput) topbarInput.value = query
+  const pageInput = document.querySelector<HTMLInputElement>('[data-search-query]')
+  if (pageInput) pageInput.value = query
+  switchMainPage('search')
+}
+
+async function runGlobalSearch() {
+  const list = document.querySelector<HTMLElement>('[data-search-results]')
+  if (!list) return
+  const pager = document.querySelector<HTMLElement>('[data-search-pager]')
+  if (pager) pager.hidden = true
+  if (!invoke) {
+    list.innerHTML = `<li class="space-empty">${escapeHtml(t('notice.actionUnavailable'))}</li>`
+    setText('[data-search-summary]', t('notice.actionUnavailable'))
+    return
+  }
+  const query = globalSearchQuery.trim()
+  globalSearchQuery = query
+  const pageInput = document.querySelector<HTMLInputElement>('[data-search-query]')
+  if (pageInput && pageInput.value !== query && document.activeElement !== pageInput) pageInput.value = query
+  if (!query) {
+    globalSearchToken += 1
+    globalSearchPage = null
+    globalSearchSignature = ''
+    list.innerHTML = `<li class="space-empty">${escapeHtml(t('searchPage.prompt'))}</li>`
+    setText('[data-search-summary]', t('searchPage.prompt'))
+    setText('[data-search-scope-counts]', '')
+    return
+  }
+  const token = ++globalSearchToken
+  try {
+    const page = await invoke<GlobalSearchPage>('global_search', {
+      dataDir: await repositoryRoot(),
+      query,
+      scope: globalSearchScope,
+      offset: globalSearchOffset,
+      limit: GLOBAL_SEARCH_PAGE_SIZE,
+    })
+    if (token !== globalSearchToken) return
+    if (page.total > 0 && page.items.length === 0 && globalSearchOffset > 0) {
+      globalSearchOffset = Math.floor((page.total - 1) / GLOBAL_SEARCH_PAGE_SIZE) * GLOBAL_SEARCH_PAGE_SIZE
+      void runGlobalSearch()
+      return
+    }
+    globalSearchPage = page
+    setText('[data-search-summary]', t('searchPage.summary', { total: page.total }))
+    setText('[data-search-scope-counts]', t('searchPage.scopeCounts', {
+      local: page.local_total,
+      remote: page.remote_total,
+      imported: page.imported_total,
+    }))
+    const signature = JSON.stringify({ offset: page.offset, items: page.items, scope: page.scope })
+    if (signature !== globalSearchSignature) {
+      globalSearchSignature = signature
+      list.innerHTML = page.items.length === 0
+        ? `<li class="space-empty" data-search-empty>${escapeHtml(t('searchPage.empty', { query: page.query }))}</li>`
+        : fileResultRowsMarkup(page.items)
+    }
+    if (pager) pager.hidden = page.total === 0
+    setText('[data-search-page-status]', t('pagination.range', {
+      start: page.total === 0 ? 0 : page.offset + 1,
+      end: Math.min(page.offset + page.items.length, page.total),
+      total: page.total,
+    }))
+    const prev = document.querySelector<HTMLButtonElement>('[data-search-prev]')
+    const next = document.querySelector<HTMLButtonElement>('[data-search-next]')
+    if (prev) prev.disabled = page.offset <= 0
+    if (next) next.disabled = page.offset + page.items.length >= page.total
+  } catch (error) {
+    if (token !== globalSearchToken) return
+    list.innerHTML = `<li class="space-empty">${escapeHtml(friendlyError(error))}</li>`
+    setText('[data-search-summary]', t('searchPage.failed', { error: friendlyError(error) }))
+  }
+}
+
+function bindRecoveryPanel() {
+  const panel = document.querySelector<HTMLElement>('[data-main-panel="recovery"]')
+  if (!panel) return
+  panel.addEventListener('click', (event) => {
+    if (!(event.target instanceof Element)) return
+    const button = event.target.closest<HTMLButtonElement>('button')
+    if (!button || button.disabled || !panel.contains(button)) return
+    if (button.dataset.recoverySettings !== undefined) {
+      openSettingsDialog()
+      return
+    }
+    if (button.dataset.recoveryRefresh !== undefined) {
+      void loadTimelineOptions()
+      void loadRecoveryAuditPreview()
+      if (timelinePath) void loadVersionTimeline(timelinePath)
+      return
+    }
+    if (button.dataset.timelineLoad !== undefined) {
+      const value = document.querySelector<HTMLInputElement>('[data-timeline-path]')?.value.trim() ?? ''
+      timelinePath = value
+      void loadVersionTimeline(value)
+      return
+    }
+    const version = button.dataset.versionDownload
+    if (version !== undefined && versionTimeline) {
+      void downloadRemoteVersion(versionTimeline.path, Number(version))
+      return
+    }
+    if (button.dataset.versionLocate !== undefined && versionTimeline) {
+      locateFileResult({ source: 'remote', name: fileName(versionTimeline.path), path: versionTimeline.path })
+      return
+    }
+    const trashIndex = button.dataset.trashTimelineIndex
+    if (trashIndex !== undefined && versionTimeline) {
+      const entry = versionTimeline.trash[Number(trashIndex)]
+      if (!entry) return
+      if (button.dataset.trashTimelineRestore === 'copy') {
+        openRiskDialog({
+          level: 'yellow',
+          title: t('risk.restoreTrash.title'),
+          body: t('risk.restoreTrash.body'),
+          action: t('risk.restoreTrash.action'),
+          risk: t('risk.restoreTrash.level'),
+          input: { label: t('risk.restoreTrash.label'), placeholder: t('risk.restoreTrash.placeholder'), required: true },
+          onConfirm: (value) => {
+            if (value) void restoreTrashEntry(entry, value).then(() => loadVersionTimeline())
+          },
+        })
+      } else {
+        void restoreTrashEntry(entry).then(() => loadVersionTimeline())
+      }
+      return
+    }
+    if (button.dataset.recoveryAction !== undefined) {
+      void runRecoveryCenterAction(button.dataset.recoveryAction)
+    }
+  })
+  panel.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter') return
+    const target = event.target
+    if (target instanceof HTMLInputElement && target.matches('[data-timeline-path]')) {
+      event.preventDefault()
+      timelinePath = target.value.trim()
+      void loadVersionTimeline(timelinePath)
+    }
+  })
+}
+
+function openVersionTimeline(path: string) {
+  timelinePath = path
+  const input = document.querySelector<HTMLInputElement>('[data-timeline-path]')
+  if (input) input.value = path
+  switchMainPage('recovery')
+  void loadVersionTimeline(path)
+}
+
+function loadTimelineOptions() {
+  const datalist = document.querySelector<HTMLDataListElement>('[data-timeline-options]')
+  if (!datalist) return
+  const paths = [...new Set(remoteVersions.map((version) => version.path))]
+  datalist.innerHTML = paths.map((path) => `<option value="${escapeHtml(path)}"></option>`).join('')
+}
+
+async function loadVersionTimeline(pathOverride?: string) {
+  const status = document.querySelector<HTMLElement>('[data-timeline-status]')
+  if (!status) return
+  if (!invoke) {
+    status.textContent = t('notice.actionUnavailable')
+    return
+  }
+  const input = document.querySelector<HTMLInputElement>('[data-timeline-path]')
+  const path = (pathOverride ?? input?.value ?? timelinePath).trim()
+  if (!path) {
+    versionTimeline = null
+    setText('[data-timeline-summary]', '')
+    status.textContent = t('recoveryPage.timelineEmpty')
+    document.querySelectorAll<HTMLElement>('[data-timeline-remote-group], [data-timeline-trash-group], [data-timeline-draft]').forEach((el) => { el.hidden = true })
+    return
+  }
+  timelinePath = path
+  if (input && input.value !== path) input.value = path
+  const token = ++timelineToken
+  status.textContent = t('common.loading')
+  try {
+    const result = await invoke<FileVersionTimeline>('file_version_timeline', {
+      dataDir: await repositoryRoot(),
+      path,
+    })
+    if (token !== timelineToken) return
+    versionTimeline = result
+    renderVersionTimeline(result)
+  } catch (error) {
+    if (token !== timelineToken) return
+    status.textContent = t('recoveryPage.failed', { error: friendlyError(error) })
+  }
+}
+
+function renderVersionTimeline(result: FileVersionTimeline) {
+  const status = document.querySelector<HTMLElement>('[data-timeline-status]')
+  setText('[data-timeline-summary]', t('recoveryPage.timelineSummary', { remote: result.remote.length, trash: result.trash.length }))
+  if (status) status.textContent = result.remote.length === 0 && result.trash.length === 0 ? t('recoveryPage.timelineNotFound') : ''
+  const draft = document.querySelector<HTMLElement>('[data-timeline-draft]')
+  if (draft) {
+    draft.hidden = !result.staged
+    draft.textContent = result.staged
+      ? t('recoveryPage.stagedDraft', { size: formatBytes(result.staged.size), state: stagedLabel(result.staged.state) })
+      : ''
+  }
+  const remoteGroup = document.querySelector<HTMLElement>('[data-timeline-remote-group]')
+  const remoteList = document.querySelector<HTMLElement>('[data-timeline-remote]')
+  if (remoteGroup && remoteList) {
+    remoteGroup.hidden = result.remote.length === 0
+    const latest = result.remote.reduce((max, item) => Math.max(max, item.version), 0)
+    remoteList.innerHTML = result.remote.map((item) => {
+      const tags = [
+        item.multipart ? t('recoveryPage.multipartTag') : '',
+        item.encrypted ? t('recoveryPage.encryptedTag') : '',
+      ].filter(Boolean).join(' · ')
+      const shaShort = `${item.sha256.slice(0, 16)}…`
+      return `<li class="file-result-item version-timeline-row" data-remote-version="${item.version}">
+        <div class="file-result-main">
+          <div class="file-result-title"><span class="task-kind" data-source="remote">${escapeHtml(t('searchPage.version', { version: item.version }))}</span><strong>${escapeHtml(fileName(item.path))}</strong>${item.version === latest ? `<span class="task-kind" data-source="local">${escapeHtml(t('recoveryPage.latestBadge'))}</span>` : ''}</div>
+          <div class="file-result-path">${escapeHtml(t('recoveryPage.messageRef', { message: item.message_id, chat: item.chat_id }))}${tags ? ` · ${escapeHtml(tags)}` : ''}</div>
+          <div class="file-result-meta"><code title="${escapeHtml(item.sha256)}">SHA-256 ${escapeHtml(shaShort)}</code></div>
+        </div>
+        <div class="file-result-actions"><button class="button secondary" type="button" data-version-download="${item.version}">${escapeHtml(t('recoveryPage.downloadVersion'))}</button><button class="button secondary" type="button" data-version-locate="1">${escapeHtml(t('searchPage.locate'))}</button></div>
+      </li>`
+    }).join('')
+  }
+  const trashGroup = document.querySelector<HTMLElement>('[data-timeline-trash-group]')
+  const trashList = document.querySelector<HTMLElement>('[data-timeline-trash]')
+  if (trashGroup && trashList) {
+    trashGroup.hidden = result.trash.length === 0
+    trashList.innerHTML = result.trash.map((entry, index) => `<li class="file-result-item version-timeline-row" data-timeline-trash-id="${entry.id}">
+      <div class="file-result-main">
+        <div class="file-result-title"><strong>${escapeHtml(entry.name)}</strong></div>
+        <div class="file-result-path">${escapeHtml(entry.original_path)} · ${escapeHtml(t('recoveryPage.deletedAt', { time: formatTrashTime(entry.deleted_at) }))}</div>
+        <div class="file-result-meta">${escapeHtml(formatBytes(entry.size))}${entry.sha256 ? ` · SHA-256 ${escapeHtml(entry.sha256.slice(0, 16))}…` : ''}</div>
+      </div>
+      <div class="file-result-actions"><button class="button secondary" type="button" data-trash-timeline-index="${index}" data-trash-timeline-restore="original">${escapeHtml(t('recoveryPage.restoreOriginal'))}</button><button class="button secondary" type="button" data-trash-timeline-index="${index}" data-trash-timeline-restore="copy">${escapeHtml(t('recoveryPage.restoreCopy'))}</button></div>
+    </li>`).join('')
+  }
+}
+
+async function downloadRemoteVersion(path: string, version: number) {
+  if (!invoke || !saveFile) {
+    showNotice(t('notice.actionUnavailable'))
+    return
+  }
+  if (!desktopStatus.session?.credentials_loaded) {
+    showNotice(t('login.requiredForAction'))
+    openLoginDialog()
+    return
+  }
+  const destination = await saveFile({ defaultPath: fileName(path) })
+  if (!destination) return
+  openRiskDialog({
+    level: 'yellow',
+    title: t('recoveryPage.downloadVersionTitle'),
+    body: t('recoveryPage.downloadVersionBody', { version }),
+    action: t('recoveryPage.downloadVersion'),
+    risk: t('risk.downloadRemote.level'),
+    onConfirm: () => void startRemoteVersionDownload(path, destination, version),
+  })
+}
+
+async function startRemoteVersionDownload(path: string, destination: string, version: number) {
+  if (!invoke) return
+  try {
+    await invoke('remote_download_start', { dataDir: await repositoryRoot(), path, destination, version })
+    showNotice(t('recoveryPage.downloadQueued', { version }))
+    setText('[data-timeline-status]', t('recoveryPage.downloadQueued', { version }))
+    await loadJobs()
+  } catch (error) {
+    showNotice(t('notice.remoteActionFailed', { error: friendlyError(error) }))
+  }
+}
+
+function showRecoveryReport(selector: string, lines: string[], ok = true) {
+  const box = document.querySelector<HTMLElement>(selector)
+  if (!box) return
+  box.hidden = false
+  box.classList.toggle('is-error', !ok)
+  box.innerHTML = lines.map((line) => `<p>${escapeHtml(line)}</p>`).join('')
+}
+
+function pickSinglePath(selected: string | string[] | null): string | undefined {
+  const value = Array.isArray(selected) ? selected[0] : selected
+  return value && value.trim() ? value : undefined
+}
+
+async function runRecoveryCenterAction(action: string) {
+  if (!invoke) {
+    showNotice(t('notice.actionUnavailable'))
+    return
+  }
+  try {
+    if (action === 'coverage') {
+      const coverage = await invoke<{
+        local_files?: number
+        local_bytes?: number
+        remote_references?: number
+        remote_covered?: number
+        remote_only?: number
+        coverage_basis_points?: number
+      }>('content_backup_coverage', { dataDir: await repositoryRoot() })
+      showRecoveryReport('[data-backup-report]', [t('settings.recovery.backupCoverageResult', {
+        files: coverage.local_files ?? 0,
+        bytes: formatBytes(coverage.local_bytes ?? 0),
+        remote: coverage.remote_references ?? 0,
+        covered: coverage.remote_covered ?? 0,
+        only: coverage.remote_only ?? 0,
+        percent: Math.round((coverage.coverage_basis_points ?? 0) / 100),
+      })])
+      return
+    }
+    if (action === 'verify-backup') {
+      if (!openFiles) return showNotice(t('notice.actionUnavailable'))
+      const directory = pickSinglePath(await openFiles({ directory: true, multiple: false }))
+      if (!directory) return
+      try {
+        const report = await invoke<{ valid?: boolean; files?: number; bytes?: number; mismatches?: string[]; missing?: string[]; remote_only_references?: number }>('content_backup_verify', { directory })
+        const lines = [t('recoveryPage.verifySummary', {
+          status: report.valid ? t('recoveryPage.verifyOk') : t('recoveryPage.verifyBad'),
+          files: report.files ?? 0,
+          bytes: formatBytes(report.bytes ?? 0),
+          mismatches: report.mismatches?.length ?? 0,
+          missing: report.missing?.length ?? 0,
+          only: report.remote_only_references ?? 0,
+        })]
+        if (report.mismatches?.length) lines.push(t('recoveryPage.mismatchList', { list: report.mismatches.slice(0, 10).join(', ') }))
+        if (report.missing?.length) lines.push(t('recoveryPage.missingList', { list: report.missing.slice(0, 10).join(', ') }))
+        showRecoveryReport('[data-backup-report]', lines, Boolean(report.valid))
+      } catch (error) {
+        showRecoveryReport('[data-backup-report]', [t('recoveryPage.verifyFailed', { error: friendlyError(error) })], false)
+      }
+      return
+    }
+    if (action === 'inspect-package') {
+      if (!openFiles) return showNotice(t('notice.actionUnavailable'))
+      const path = pickSinglePath(await openFiles({ multiple: false }))
+      if (!path) return
+      const pkg = await invoke<{ files?: unknown[]; directories?: unknown[] }>('recovery_inspect', { path })
+      showRecoveryReport('[data-recovery-package-report]', [t('recoveryPage.inspectResult', { files: pkg.files?.length ?? 0, dirs: pkg.directories?.length ?? 0 })])
+      return
+    }
+    if (action === 'export-package') {
+      if (!saveFile) return showNotice(t('notice.actionUnavailable'))
+      const output = await saveFile({ defaultPath: 'tele-drive-recovery.json' })
+      if (!output) return
+      openRiskDialog({
+        level: 'yellow',
+        title: t('risk.recoveryExport.title'),
+        body: t('risk.recoveryExport.body'),
+        action: t('risk.recoveryExport.action'),
+        risk: t('risk.recoveryExport.level'),
+        onConfirm: () => void doExportPackageReport(output),
+      })
+      return
+    }
+    if (action === 'export-backup') {
+      if (!saveFile) return showNotice(t('notice.actionUnavailable'))
+      const output = await saveFile({ defaultPath: 'tele-drive-content-backup' })
+      if (!output) return
+      openRiskDialog({
+        level: 'yellow',
+        title: t('risk.backupExport.title'),
+        body: t('risk.backupExport.body'),
+        action: t('risk.backupExport.action'),
+        risk: t('risk.backupExport.level'),
+        onConfirm: () => void doExportBackupReport(output),
+      })
+      return
+    }
+    if (action === 'restore-package') {
+      if (!openFiles) return showNotice(t('notice.actionUnavailable'))
+      const packagePath = pickSinglePath(await openFiles({ multiple: false }))
+      if (!packagePath) return
+      const destination = pickSinglePath(await openFiles({ directory: true, multiple: false }))
+      if (!destination) return
+      if (isMounted()) {
+        showNotice(t('notice.mountBlocksWrites'))
+        return
+      }
+      openRiskDialog({
+        level: 'yellow',
+        title: t('risk.recoveryRestore.title'),
+        body: t('risk.recoveryRestore.body'),
+        action: t('risk.recoveryRestore.action'),
+        risk: t('risk.recoveryRestore.level'),
+        onConfirm: () => void doRestorePackageReport(packagePath, destination),
+      })
+      return
+    }
+    if (action === 'restore-backup') {
+      if (!openFiles) return showNotice(t('notice.actionUnavailable'))
+      if (isMounted()) {
+        showNotice(t('notice.mountBlocksWrites'))
+        return
+      }
+      const directory = pickSinglePath(await openFiles({ directory: true, multiple: false }))
+      if (!directory) return
+      openRiskDialog({
+        level: 'yellow',
+        title: t('recoveryPage.restoreBackupTitle'),
+        body: t('recoveryPage.restoreBackupBody'),
+        action: t('recoveryPage.restoreBackupAction'),
+        risk: t('recoveryPage.restoreBackupRisk'),
+        acknowledge: true,
+        onConfirm: () => void doRestoreBackupReport(directory),
+      })
+    }
+  } catch (error) {
+    showNotice(t('recoveryPage.failed', { error: friendlyError(error) }))
+  }
+}
+
+async function doExportPackageReport(output: string) {
+  if (!invoke) return
+  try {
+    const report = await invoke<{ package?: { files?: number }; catalogue?: { directories?: number } }>('recovery_export', { dataDir: await repositoryRoot(), output })
+    const text = t('notice.recoveryExported', { files: report.package?.files ?? 0, dirs: report.catalogue?.directories ?? 0 })
+    showRecoveryReport('[data-recovery-package-report]', [text])
+    showNotice(text)
+  } catch (error) {
+    showRecoveryReport('[data-recovery-package-report]', [t('notice.recoveryExportFailed', { error: friendlyError(error) })], false)
+  }
+}
+
+async function doExportBackupReport(output: string) {
+  if (!invoke) return
+  try {
+    const report = await invoke<{ files?: number; bytes?: number; remote_only_references?: number; total_remote_references?: number }>('content_backup_export', { dataDir: await repositoryRoot(), destination: output })
+    const text = t('settings.recovery.backupExported', {
+      files: report.files ?? 0,
+      bytes: formatBytes(report.bytes ?? 0),
+      only: report.remote_only_references ?? 0,
+      remote: report.total_remote_references ?? 0,
+    })
+    showRecoveryReport('[data-backup-report]', [text])
+    showNotice(text)
+  } catch (error) {
+    showRecoveryReport('[data-backup-report]', [t('settings.recovery.backupExportFailed', { error: friendlyError(error) })], false)
+  }
+}
+
+async function doRestorePackageReport(packagePath: string, destination: string) {
+  if (!invoke) return
+  if (!desktopStatus.session?.credentials_loaded) {
+    showNotice(t('login.requiredForAction'))
+    openLoginDialog()
+    return
+  }
+  try {
+    await invoke('remote_restore_start', { dataDir: await repositoryRoot(), package: packagePath, destination })
+    showRecoveryReport('[data-recovery-package-report]', [t('recoveryPage.restoreQueued')])
+    showNotice(t('notice.recoveryRestoreQueued'))
+    await loadJobs()
+  } catch (error) {
+    showRecoveryReport('[data-recovery-package-report]', [t('notice.remoteActionFailed', { error: friendlyError(error) })], false)
+  }
+}
+
+async function doRestoreBackupReport(directory: string) {
+  if (!invoke) return
+  try {
+    const report = await invoke<{ restored?: number; skipped_existing?: number; bytes?: number }>('content_backup_restore', { dataDir: await repositoryRoot(), directory })
+    showRecoveryReport('[data-backup-report]', [t('recoveryPage.restoreSummary', {
+      restored: report.restored ?? 0,
+      bytes: formatBytes(report.bytes ?? 0),
+      skipped: report.skipped_existing ?? 0,
+    })])
+    await Promise.all([loadLocalCatalogue(true), loadDesktopStatus()])
+    if (timelinePath) await loadVersionTimeline(timelinePath)
+  } catch (error) {
+    showRecoveryReport('[data-backup-report]', [t('recoveryPage.restoreBackupFailed', { error: friendlyError(error) })], false)
+  }
+}
+
+async function loadRecoveryAuditPreview() {
+  const list = document.querySelector<HTMLElement>('[data-recovery-audit-list]')
+  if (!list) return
+  if (!invoke) {
+    list.innerHTML = `<p class="space-empty">${escapeHtml(t('notice.actionUnavailable'))}</p>`
+    return
+  }
+  try {
+    const runs = await invoke<BackupAuditRun[]>('backup_audit_history', { dataDir: await repositoryRoot(), limit: 10 })
+    setText('[data-recovery-audit-count]', String(runs.length))
+    if (runs.length === 0) {
+      list.innerHTML = `<p class="space-empty">${escapeHtml(t('recoveryPage.noAudit'))}</p>`
+      return
+    }
+    list.innerHTML = runs.map((run) => {
+      const time = formatTrashTime(run.checked_at)
+      const meta = t('recoveryPage.auditRow', {
+        percent: Math.round((run.coverage_basis_points ?? 0) / 100),
+        files: run.local_files ?? 0,
+        alerts: (run.alerts ?? []).length,
+      })
+      const alerts = (run.alerts ?? []).slice(0, 3).map((alert) => alert.message || alert.code).filter(Boolean).join(' · ')
+      return `<article class="trash-row"><div class="trash-info"><strong>#${run.id} · ${escapeHtml(auditStatusLabel(run.status))} · ${escapeHtml(time)}</strong><span>${escapeHtml(meta)}</span><em>${escapeHtml(alerts)}</em></div></article>`
+    }).join('')
+  } catch (error) {
+    list.innerHTML = `<p class="space-empty">${escapeHtml(friendlyError(error))}</p>`
   }
 }
 

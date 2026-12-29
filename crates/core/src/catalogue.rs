@@ -4,10 +4,11 @@
 //! directory page without loading or sorting the whole repository catalogue.
 
 use std::collections::HashMap;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::*;
 use rusqlite::named_params;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// Largest directory page accepted by [`Engine::directory_children_page`].
 pub const MAX_DIRECTORY_PAGE_SIZE: usize = 1000;
@@ -15,6 +16,12 @@ pub const MAX_DIRECTORY_PAGE_SIZE: usize = 1000;
 pub const MAX_FILE_SEARCH_LIMIT: usize = 500;
 /// Largest task preview accepted by [`Engine::catalogue_overview`].
 pub const MAX_TASK_PREVIEW: usize = 100;
+/// Largest window returned by [`Engine::global_search`].
+pub const MAX_GLOBAL_SEARCH_LIMIT: usize = 200;
+/// Largest window returned by [`Engine::recent_files_page`].
+pub const MAX_RECENT_PAGE_SIZE: usize = 100;
+/// Maximum number of persisted recent-file entries kept per repository.
+const MAX_RECENT_STORED: usize = 500;
 
 /// The kind of an entry returned by catalogue listing or search.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -153,6 +160,152 @@ pub struct TaskPage {
     pub total: u64,
     /// Whole-repository task counters by state.
     pub counts: TaskCounts,
+}
+
+/// Scope selector for unified global file search.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GlobalSearchScope {
+    /// Search local files, remote versions and imported references together.
+    All,
+    /// Local published files plus the writable staging overlay.
+    Local,
+    /// Latest remote version per virtual path.
+    Remote,
+    /// Imported Telegram file references.
+    Imported,
+}
+
+impl GlobalSearchScope {
+    /// Parse a snake_case scope string supplied over IPC or the CLI.
+    pub fn parse(value: &str) -> Result<Self> {
+        match value {
+            "all" => Ok(Self::All),
+            "local" => Ok(Self::Local),
+            "remote" => Ok(Self::Remote),
+            "imported" => Ok(Self::Imported),
+            _ => Err(Error::Invalid("unknown global search scope".into())),
+        }
+    }
+}
+
+/// Which catalogue a file result belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SearchItemSource {
+    /// Local published or staged file.
+    Local,
+    /// Remote virtual-tree file.
+    Remote,
+    /// Imported Telegram reference.
+    Imported,
+}
+
+/// One file row in global search results or the recent-files page.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct GlobalSearchItem {
+    /// Origin of this entry.
+    pub source: SearchItemSource,
+    /// File name without parent directories.
+    pub name: String,
+    /// Virtual path (or mapped import path).
+    pub path: String,
+    /// Byte size when recorded (remote version metadata has no size).
+    pub size: Option<u64>,
+    /// Staging overlay state when applicable.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub staging_state: Option<StagingState>,
+    /// Latest remote version number when `source` is `remote`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<u64>,
+    /// Import identifier when `source` is `imported`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub import_id: Option<i64>,
+    /// Source chat title when `source` is `imported`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_title: Option<String>,
+    /// Availability status when `source` is `imported`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    /// Source message timestamp for imported references, when known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timestamp: Option<u64>,
+    /// Last recent-use time in Unix seconds (recent page only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_at: Option<u64>,
+    /// Last recent-use action (`open`, `preview` or `download`; recent page only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_action: Option<String>,
+}
+
+/// One paginated window of global search results with per-source counts.
+#[derive(Debug, Clone, Serialize)]
+pub struct GlobalSearchPage {
+    /// Trimmed query string.
+    pub query: String,
+    /// Scope applied to the returned window.
+    pub scope: GlobalSearchScope,
+    /// Zero-based offset of the window.
+    pub offset: u64,
+    /// Effective page size after clamping.
+    pub limit: u64,
+    /// Number of matches inside the selected scope.
+    pub total: u64,
+    /// Local matches for the query regardless of selected scope.
+    pub local_total: u64,
+    /// Remote matches for the query regardless of selected scope.
+    pub remote_total: u64,
+    /// Imported-reference matches regardless of selected scope.
+    pub imported_total: u64,
+    /// Matching items for this window.
+    pub items: Vec<GlobalSearchItem>,
+}
+
+/// One paginated window of recent file activity.
+#[derive(Debug, Clone, Serialize)]
+pub struct RecentFilePage {
+    /// Zero-based offset of the window.
+    pub offset: u64,
+    /// Effective page size after clamping.
+    pub limit: u64,
+    /// Total live recent entries (entries whose files disappeared are omitted).
+    pub total: u64,
+    /// Ordered recent entries, most recently active first.
+    pub items: Vec<GlobalSearchItem>,
+}
+
+struct CandidateMatch {
+    source: SearchItemSource,
+    path_key: String,
+}
+
+/// Add persisted recent-file activity (schema v18).
+pub(super) fn migrate_recent_files(connection: &mut Connection) -> Result<()> {
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version >= 18 {
+        return Ok(());
+    }
+    let transaction = connection.transaction()?;
+    transaction.execute_batch(
+        "CREATE TABLE IF NOT EXISTS recent_files (
+            path_key TEXT PRIMARY KEY,
+            source TEXT NOT NULL CHECK(source IN ('local','remote')),
+            path TEXT NOT NULL,
+            action TEXT NOT NULL CHECK(action IN ('open','preview','download')),
+            last_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS recent_files_last_at ON recent_files(last_at DESC);",
+    )?;
+    transaction.pragma_update(None, "user_version", 18)?;
+    transaction.commit()?;
+    Ok(())
+}
+
+fn now_seconds() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0)
 }
 
 /// Builds a LIKE pattern that matches `literal` as a prefix, escaping the
@@ -729,5 +882,366 @@ impl Engine {
             total,
             counts,
         })
+    }
+
+    /// Unified case-insensitive basename search across local files (including
+    /// the staging overlay), latest remote versions and imported references.
+    ///
+    /// LIKE wildcards in `query` are escaped. Remote rows are deduplicated to
+    /// one latest version per `path_key`. The returned window is ordered by
+    /// `path_key` and then source, while `local_total`, `remote_total` and
+    /// `imported_total` always report every scope for the query so scope
+    /// selectors can show live counts.
+    pub fn global_search(
+        &self,
+        query: &str,
+        scope: GlobalSearchScope,
+        offset: usize,
+        limit: usize,
+    ) -> Result<GlobalSearchPage> {
+        let query = query.trim().to_string();
+        let limit = limit.min(MAX_GLOBAL_SEARCH_LIMIT);
+        if query.is_empty() || limit == 0 {
+            return Ok(GlobalSearchPage {
+                query,
+                scope,
+                offset: offset as u64,
+                limit: limit as u64,
+                total: 0,
+                local_total: 0,
+                remote_total: 0,
+                imported_total: 0,
+                items: Vec::new(),
+            });
+        }
+        let lower = query.to_lowercase();
+        let pattern = format!("%{}%", escape_like(&lower));
+        let basename_matches = |path_key: &str| {
+            path_key
+                .rsplit('/')
+                .next()
+                .unwrap_or(path_key)
+                .contains(&lower)
+        };
+
+        let mut local_keys: Vec<String> = Vec::new();
+        {
+            let mut statement = self.connection.prepare(
+                "SELECT path_key FROM files WHERE path_key LIKE ?1 ESCAPE '\\'
+                 UNION
+                 SELECT path_key FROM staging_files WHERE path_key LIKE ?1 ESCAPE '\\'
+                 ORDER BY path_key",
+            )?;
+            let rows = statement.query_map([&pattern], |row| row.get::<_, String>(0))?;
+            for row in rows {
+                let key = row?;
+                if basename_matches(&key) {
+                    local_keys.push(key);
+                }
+            }
+        }
+
+        let mut remote_keys: Vec<String> = Vec::new();
+        {
+            let mut statement = self.connection.prepare(
+                "SELECT rv.path_key FROM remote_versions rv
+                 JOIN (SELECT path_key, MAX(version) AS max_version FROM remote_versions GROUP BY path_key) latest
+                   ON latest.path_key=rv.path_key AND latest.max_version=rv.version
+                 WHERE rv.path_key LIKE ?1 ESCAPE '\\'
+                 ORDER BY rv.path_key",
+            )?;
+            let rows = statement.query_map([&pattern], |row| row.get::<_, String>(0))?;
+            for row in rows {
+                let key = row?;
+                if basename_matches(&key) {
+                    remote_keys.push(key);
+                }
+            }
+        }
+
+        let mut imported_keys: Vec<String> = Vec::new();
+        {
+            let mut statement = self.connection.prepare(
+                "SELECT path_key, original_name FROM imported_files WHERE path_key LIKE ?1 ESCAPE '\\' OR original_name LIKE ?1 ESCAPE '\\' ORDER BY path_key",
+            )?;
+            let rows = statement.query_map([&pattern], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?;
+            for row in rows {
+                let (key, original_name) = row?;
+                if basename_matches(&key) || original_name.to_lowercase().contains(&lower) {
+                    imported_keys.push(key);
+                }
+            }
+        }
+
+        let local_total = local_keys.len() as u64;
+        let remote_total = remote_keys.len() as u64;
+        let imported_total = imported_keys.len() as u64;
+        let mut candidates: Vec<CandidateMatch> = Vec::new();
+        if matches!(scope, GlobalSearchScope::All | GlobalSearchScope::Local) {
+            candidates.extend(local_keys.into_iter().map(|path_key| CandidateMatch {
+                source: SearchItemSource::Local,
+                path_key,
+            }));
+        }
+        if matches!(scope, GlobalSearchScope::All | GlobalSearchScope::Remote) {
+            candidates.extend(remote_keys.into_iter().map(|path_key| CandidateMatch {
+                source: SearchItemSource::Remote,
+                path_key,
+            }));
+        }
+        if matches!(scope, GlobalSearchScope::All | GlobalSearchScope::Imported) {
+            candidates.extend(imported_keys.into_iter().map(|path_key| CandidateMatch {
+                source: SearchItemSource::Imported,
+                path_key,
+            }));
+        }
+        candidates.sort_by(|left, right| {
+            left.path_key
+                .cmp(&right.path_key)
+                .then(left.source_rank().cmp(&right.source_rank()))
+        });
+
+        let total = candidates.len() as u64;
+        let start = offset.min(candidates.len());
+        let end = start.saturating_add(limit).min(candidates.len());
+        let mut items = Vec::with_capacity(end - start);
+        for candidate in &candidates[start..end] {
+            if let Some(item) =
+                self.global_search_item(candidate.source, &candidate.path_key, None)?
+            {
+                items.push(item);
+            }
+        }
+        Ok(GlobalSearchPage {
+            query,
+            scope,
+            offset: offset as u64,
+            limit: limit as u64,
+            total,
+            local_total,
+            remote_total,
+            imported_total,
+            items,
+        })
+    }
+
+    /// Record that the user opened, previewed or downloaded a file.
+    ///
+    /// Stored by case-insensitive path key (latest activity wins) and pruned to
+    /// [`MAX_RECENT_STORED`] rows. `source` must be `local` or `remote`.
+    pub fn record_recent_file(&mut self, path: &str, source: &str, action: &str) -> Result<()> {
+        if !matches!(source, "local" | "remote") {
+            return Err(Error::Invalid(
+                "recent source must be local or remote".into(),
+            ));
+        }
+        if !matches!(action, "open" | "preview" | "download") {
+            return Err(Error::Invalid("invalid recent action".into()));
+        }
+        let normalized = normalize_path(path)?;
+        let key = normalized.to_lowercase();
+        self.connection.execute(
+            "INSERT INTO recent_files(path_key,source,path,action,last_at) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(path_key) DO UPDATE SET source=excluded.source,path=excluded.path,action=excluded.action,last_at=excluded.last_at",
+            params![key, source, normalized, action, now_seconds() as i64],
+        )?;
+        self.connection.execute(
+            "DELETE FROM recent_files WHERE path_key NOT IN (SELECT path_key FROM recent_files ORDER BY last_at DESC, path_key ASC LIMIT ?1)",
+            [MAX_RECENT_STORED as i64],
+        )?;
+        Ok(())
+    }
+
+    /// Remove all persisted recent-file activity, returning how many rows were removed.
+    pub fn clear_recent_files(&mut self) -> Result<u64> {
+        let removed = self.connection.execute("DELETE FROM recent_files", [])?;
+        Ok(removed as u64)
+    }
+
+    /// One window of recent file activity, omitting entries whose underlying
+    /// local file or remote version no longer exists.
+    pub fn recent_files_page(&self, offset: usize, limit: usize) -> Result<RecentFilePage> {
+        let limit = limit.min(MAX_RECENT_PAGE_SIZE);
+        let mut statement = self.connection.prepare(
+            "SELECT path_key, source, last_at, action FROM recent_files ORDER BY last_at DESC, path_key ASC",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, String>(3)?,
+            ))
+        })?;
+        let mut live = Vec::new();
+        for row in rows {
+            let (key, source_raw, last_at, action) = row?;
+            let source = match source_raw.as_str() {
+                "local" => SearchItemSource::Local,
+                "remote" => SearchItemSource::Remote,
+                _ => continue,
+            };
+            let last_at = u64::try_from(last_at).unwrap_or_default();
+            if let Some(item) = self.global_search_item(source, &key, Some((last_at, action)))? {
+                live.push(item);
+            }
+        }
+        let total = live.len() as u64;
+        let start = offset.min(live.len());
+        let end = start.saturating_add(limit).min(live.len());
+        Ok(RecentFilePage {
+            offset: offset as u64,
+            limit: limit as u64,
+            total,
+            items: live[start..end].to_vec(),
+        })
+    }
+
+    fn global_search_item(
+        &self,
+        source: SearchItemSource,
+        path_key: &str,
+        activity: Option<(u64, String)>,
+    ) -> Result<Option<GlobalSearchItem>> {
+        let (last_at, last_action) = match &activity {
+            Some((at, action)) => (Some(*at), Some(action.clone())),
+            None => (None, None),
+        };
+        match source {
+            SearchItemSource::Local => {
+                let staged = self
+                    .connection
+                    .query_row(
+                        "SELECT path, size, state FROM staging_files WHERE path_key=?1",
+                        [path_key],
+                        |row| {
+                            Ok((
+                                row.get::<_, String>(0)?,
+                                read_u64(row, 1)?,
+                                optional_staging_state(row, 2)?,
+                            ))
+                        },
+                    )
+                    .optional()?;
+                if let Some((path, size, staging_state)) = staged {
+                    let name = path.rsplit('/').next().unwrap_or(&path).to_string();
+                    return Ok(Some(GlobalSearchItem {
+                        source,
+                        name,
+                        path,
+                        size: Some(size),
+                        staging_state,
+                        version: None,
+                        import_id: None,
+                        source_title: None,
+                        status: None,
+                        timestamp: None,
+                        last_at,
+                        last_action,
+                    }));
+                }
+                let published = self
+                    .connection
+                    .query_row(
+                        "SELECT path, size FROM files WHERE path_key=?1",
+                        [path_key],
+                        |row| Ok((row.get::<_, String>(0)?, read_u64(row, 1)?)),
+                    )
+                    .optional()?;
+                Ok(published.map(|(path, size)| {
+                    let name = path.rsplit('/').next().unwrap_or(&path).to_string();
+                    GlobalSearchItem {
+                        source,
+                        name,
+                        path,
+                        size: Some(size),
+                        staging_state: None,
+                        version: None,
+                        import_id: None,
+                        source_title: None,
+                        status: None,
+                        timestamp: None,
+                        last_at,
+                        last_action,
+                    }
+                }))
+            }
+            SearchItemSource::Remote => {
+                let remote = self
+                    .connection
+                    .query_row(
+                        "SELECT path, version FROM remote_versions WHERE path_key=?1 ORDER BY version DESC LIMIT 1",
+                        [path_key],
+                        |row| Ok((row.get::<_, String>(0)?, read_u64(row, 1)?)),
+                    )
+                    .optional()?;
+                Ok(remote.map(|(path, version)| {
+                    let name = path.rsplit('/').next().unwrap_or(&path).to_string();
+                    GlobalSearchItem {
+                        source,
+                        name,
+                        path,
+                        size: None,
+                        staging_state: None,
+                        version: Some(version),
+                        import_id: None,
+                        source_title: None,
+                        status: None,
+                        timestamp: None,
+                        last_at,
+                        last_action,
+                    }
+                }))
+            }
+            SearchItemSource::Imported => {
+                let imported = self
+                    .connection
+                    .query_row(
+                        "SELECT id, mapped_path, size, source_title, status, source_date FROM imported_files WHERE path_key=?1",
+                        [path_key],
+                        |row| {
+                            Ok((
+                                row.get::<_, i64>(0)?,
+                                row.get::<_, String>(1)?,
+                                read_u64(row, 2)?,
+                                row.get::<_, String>(3)?,
+                                row.get::<_, String>(4)?,
+                                optional_u64(row, 5)?,
+                            ))
+                        },
+                    )
+                    .optional()?;
+                Ok(
+                    imported.map(|(id, path, size, source_title, status, timestamp)| {
+                        let name = path.rsplit('/').next().unwrap_or(&path).to_string();
+                        GlobalSearchItem {
+                            source,
+                            name,
+                            path,
+                            size: Some(size),
+                            staging_state: None,
+                            version: None,
+                            import_id: Some(id),
+                            source_title: Some(source_title),
+                            status: Some(status),
+                            timestamp,
+                            last_at,
+                            last_action,
+                        }
+                    }),
+                )
+            }
+        }
+    }
+}
+
+impl CandidateMatch {
+    fn source_rank(&self) -> u8 {
+        match self.source {
+            SearchItemSource::Local => 0,
+            SearchItemSource::Remote => 1,
+            SearchItemSource::Imported => 2,
+        }
     }
 }
