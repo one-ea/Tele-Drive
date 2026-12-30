@@ -2,6 +2,10 @@
 
 以下为本地版本里程碑，公开下载以实际发布的附件为准。 / These milestones describe local builds. Only published release assets are public downloads.
 
+## 未发布 / Unreleased
+
+- **桌面端支持加密迁移包导出与执行**：恢复与版本页的账号迁移面板新增“导出加密迁移包”选项，使用当前仓库保险库主密钥加密文件载荷并写出 `migration.json`；目标端在解锁同一保险库密钥材料后可直接把加密 `download_reupload` 迁移包加入桌面队列执行（与未加密包共用断点续传与目标账号一致性校验，未解锁保险库会拒绝入队并提示先解锁）。同时修复了桌面迁移在目标仓库启用加密时上传加密密钥解析路径，CLI 加密迁移命令行为保持兼容。 / Added encrypted migration bundle export and desktop execution: the account-migration panel can export file payloads encrypted with the current vault master key, and the target desktop app can queue an encrypted download/re-upload bundle after unlocking the same vault key material (sharing resumable journaling and target-account guards; queueing is rejected while the vault is locked). Also fixed target upload-encryption key resolution for desktop migration on encrypted repositories; CLI encrypted migration commands remain compatible.
+
 ## 0.1.20 Beta — 2026-12-30
 
 - 重构侧边导航为真实主页面路由（文件、传输任务、回收站、同步与导入、设置），替换不可用的占位入口；顶栏保留侧边快速队列抽屉。 / Rebuilt the sidebar around real main-area pages (Files, Tasks, Trash, Sync & imports, Settings), replacing placeholder links, while keeping the quick transfer drawer in the topbar.

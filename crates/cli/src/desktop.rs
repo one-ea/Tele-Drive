@@ -386,8 +386,8 @@ pub fn run_sync(
     })
 }
 
-/// Execute an unencrypted download/re-upload migration bundle into the active
-/// target space through the shared desktop runtime.
+/// Execute a download/re-upload migration bundle (plaintext or encrypted)
+/// into the active target space through the shared desktop runtime.
 #[expect(
     clippy::too_many_arguments,
     reason = "Desktop operation inputs are explicit"
@@ -398,16 +398,28 @@ pub fn run_migration(
     credentials: &Credentials,
     bundle: &Path,
     part_size: u64,
+    key: Option<&[u8; 32]>,
     locale: Locale,
     observer: Option<Observer>,
     cancel: Option<Arc<AtomicBool>>,
 ) -> Result<Value, Box<dyn Error>> {
     credentials.validate()?;
+    let encrypted = crate::migration::manifest_encrypted(bundle)?;
+    let bundle_key = if encrypted {
+        Some(
+            key.copied()
+                .ok_or_else(|| crate::i18n::message("error.vault_locked"))?,
+        )
+    } else {
+        None
+    };
     let runtime = operation_runtime(credentials, observer, cancel);
     telegram::with_desktop_runtime(runtime, || {
-        crate::migration::apply(
+        crate::migration::apply_with_keys(
             library,
             root,
+            bundle_key.as_ref(),
+            key,
             bundle,
             &root.join("telegram/space.json"),
             &root.join("telegram/catalogue.json"),
@@ -486,4 +498,57 @@ pub fn remote_range(
     telegram::with_desktop_runtime(runtime, || {
         telegram::remote_range(library, root, request, locale)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn encrypted_migration_bundle_requires_unlocked_vault_key()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let directory = tempfile::tempdir()?;
+        let root = directory.path().join("root");
+        let bundle = directory.path().join("bundle");
+        fs::create_dir_all(&bundle)?;
+        fs::write(
+            bundle.join("migration.json"),
+            serde_json::json!({
+                "format": "tele-drive-migration",
+                "version": 1,
+                "source_account_id": "111",
+                "target_account_id": "222",
+                "encrypted": true,
+                "path": "download_reupload"
+            })
+            .to_string(),
+        )?;
+        let credentials = Credentials {
+            api_id: 1,
+            api_hash: "a".repeat(32),
+            passphrase: "test passphrase".into(),
+        };
+        let error = match run_migration(
+            &root,
+            &root,
+            &credentials,
+            &bundle,
+            1024,
+            None,
+            Locale::En,
+            None,
+            None,
+        ) {
+            Err(error) => error,
+            Ok(_) => {
+                return Err(std::io::Error::other(
+                    "encrypted migration bundle must require an unlocked vault key",
+                )
+                .into());
+            }
+        };
+        assert!(error.to_string().contains("vault is locked"));
+        Ok(())
+    }
 }

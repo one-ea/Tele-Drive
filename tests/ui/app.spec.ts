@@ -611,6 +611,7 @@ async function mockTauri(
               manifest: `${String(args?.destination ?? '')}\\migration.json`,
               source_account_id: String(args?.sourceAccount ?? ''),
               target_account_id: String(args?.targetAccount ?? ''),
+              encrypted: Boolean(args?.encrypted),
             }
           case 'global_search': {
             const rawQuery = String(args?.query ?? '').trim()
@@ -1795,9 +1796,29 @@ test('account migration export produces bundle and history shows item details', 
   await expect.poll(async () => page.evaluate(() => window.__testState.calls
     .filter((call: { cmd: string }) => call.cmd === 'migration_bundle_export')
     .map((call: { args: Record<string, unknown> }) => call.args))).toEqual([
-    expect.objectContaining({ destination: 'D:\\new-export-bundle', sourceAccount: '111', targetAccount: '222' }),
+    expect.objectContaining({ destination: 'D:\\new-export-bundle', sourceAccount: '111', targetAccount: '222', encrypted: false }),
   ])
   await expect(card.locator('[data-migration-bundle]')).toHaveValue('D:\\new-export-bundle')
+})
+
+test('account migration encrypted export passes encrypted flag and reports encrypted bundle', async ({ page }) => {
+  await mockTauri(page, { dialogQueue: ['D:\\encrypted-bundle'] })
+  await page.goto('/')
+  await page.locator('a[data-main-nav="recovery"]').click()
+  const card = page.locator('[data-migration-card]')
+  await card.locator('[data-migration-source]').fill('111')
+  await card.locator('[data-migration-target]').fill('222')
+  await card.locator('[data-migration-encrypted]').check()
+  await card.locator('[data-migration-btn="export-bundle"]').click()
+  const risk = page.locator('#risk-dialog')
+  await expect(risk).toBeVisible()
+  await risk.locator('[data-risk-confirm]').click()
+  await expect.poll(async () => page.evaluate(() => window.__testState.calls
+    .filter((call: { cmd: string }) => call.cmd === 'migration_bundle_export')
+    .map((call: { args: Record<string, unknown> }) => call.args))).toEqual([
+    expect.objectContaining({ destination: 'D:\\encrypted-bundle', sourceAccount: '111', targetAccount: '222', encrypted: true }),
+  ])
+  await expect(card.locator('[data-migration-report]')).toContainText('加密迁移包')
 })
 
 test('imported reference relink sends camelCase IPC argument keys', async ({ page }) => {

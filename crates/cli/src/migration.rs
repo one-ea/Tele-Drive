@@ -95,6 +95,12 @@ fn path_json(path: MigrationPath) -> &'static str {
     path.as_str()
 }
 
+/// Report whether a migration bundle manifest marks its file payloads as encrypted.
+pub fn manifest_encrypted(bundle: &Path) -> Result<bool, Box<dyn Error>> {
+    let value: Value = serde_json::from_slice(&fs::read(bundle.join("migration.json"))?)?;
+    Ok(value["encrypted"].as_bool().unwrap_or(false))
+}
+
 /// Parse the CLI migration path names.
 pub fn parse_path(value: &str) -> Result<MigrationPath, Box<dyn Error>> {
     match value {
@@ -292,7 +298,42 @@ pub fn apply(
     locale: Locale,
 ) -> Result<Value, Box<dyn Error>> {
     apply_internal(
-        library, root, bundle, space, catalogue, receipts, part_size, locale, None,
+        library, root, bundle, space, catalogue, receipts, part_size, locale, None, None,
+    )
+}
+
+/// Execute a migration bundle with explicit in-memory keys.
+///
+/// `bundle_key` must be `Some` only for encrypted bundles. `session_key`
+/// supplies an unlocked desktop vault key for target upload encryption;
+/// CLI callers pass `None` to resolve `TELE_DRIVE_VAULT_PASSPHRASE`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Migration executor inputs are explicit and share CLI entry points"
+)]
+pub fn apply_with_keys(
+    library: &Path,
+    root: &Path,
+    bundle_key: Option<&[u8; 32]>,
+    session_key: Option<&[u8; 32]>,
+    bundle: &Path,
+    space: &Path,
+    catalogue: &Path,
+    receipts: &Path,
+    part_size: u64,
+    locale: Locale,
+) -> Result<Value, Box<dyn Error>> {
+    apply_internal(
+        library,
+        root,
+        bundle,
+        space,
+        catalogue,
+        receipts,
+        part_size,
+        locale,
+        bundle_key,
+        session_key,
     )
 }
 
@@ -314,16 +355,17 @@ pub fn apply_encrypted(
     locale: Locale,
 ) -> Result<Value, Box<dyn Error>> {
     let master = crate::crypto::master_key(key)?;
-    apply_internal(
+    apply_with_keys(
         library,
         root,
+        Some(&master),
+        Some(&master),
         bundle,
         space,
         catalogue,
         receipts,
         part_size,
         locale,
-        Some(&master),
     )
 }
 
@@ -341,6 +383,7 @@ fn apply_internal(
     part_size: u64,
     locale: Locale,
     key: Option<&[u8; 32]>,
+    session_key: Option<&[u8; 32]>,
 ) -> Result<Value, Box<dyn Error>> {
     if part_size == 0 {
         return Err(message("error.multipart_size").into());
@@ -454,7 +497,11 @@ fn apply_internal(
             if actual != file.sha256.to_ascii_lowercase() {
                 return Err(message("error.integrity").into());
             }
-            let encryption = crate::encryption::upload_encryption(root)?;
+            let encryption = if let Some(session_key) = session_key {
+                crate::encryption::upload_encryption_with_key(root, Some(session_key))?
+            } else {
+                crate::encryption::upload_encryption(root)?
+            };
             let report = recovery::store(
                 library,
                 root,

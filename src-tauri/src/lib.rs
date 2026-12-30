@@ -1267,6 +1267,7 @@ fn run_job(app: &tauri::AppHandle, job_id: &str) {
                 &stored.creds,
                 Path::new(&bundle_path),
                 part_size,
+                vault_key.as_ref(),
                 locale,
                 Some(observer),
                 Some(cancel.clone()),
@@ -2341,9 +2342,9 @@ fn migration_status(
     tele_drive_cli::migration::status(&root, job_id).map_err(|error| error.to_string())
 }
 
-/// Validate an unencrypted migration bundle directory against the current
-/// target space receipt before enqueueing any remote writes. Returns the
-/// resolved bundle directory on success.
+/// Validate a migration bundle directory (plaintext or encrypted) against the
+/// current target space receipt before enqueueing any remote writes. Returns
+/// the resolved bundle directory on success.
 fn validate_migration_target(root: &Path, bundle_path: &str) -> Result<PathBuf, String> {
     let trimmed = bundle_path.trim();
     if trimmed.is_empty() {
@@ -2364,11 +2365,6 @@ fn validate_migration_target(root: &Path, bundle_path: &str) -> Result<PathBuf, 
         .map_err(|error| format!("migration.json 解析失败: {error}"))?;
     if manifest["format"] != "tele-drive-migration" || manifest["version"] != 1 {
         return Err("目录中的 migration.json 不是受支持的 Tele-Drive 迁移清单".to_string());
-    }
-    if manifest["encrypted"].as_bool().unwrap_or(false) {
-        return Err(
-            "桌面执行器仅支持未加密迁移包；加密迁移包请通过 CLI 加密迁移命令执行".to_string(),
-        );
     }
     if manifest["path"]
         .as_str()
@@ -2402,6 +2398,21 @@ fn migration_run_start(
     require_credentials(&app)?;
     let root = repository_root(data_dir, &app);
     let canonical_bundle = validate_migration_target(&root, &bundle_path)?;
+    let encrypted = tele_drive_cli::migration::manifest_encrypted(&canonical_bundle)
+        .map_err(|error| error.to_string())?;
+    if encrypted {
+        let state = app.state::<AppState>();
+        let unlocked = state
+            .vault_key
+            .lock()
+            .map(|key| key.is_some())
+            .unwrap_or(false);
+        if !unlocked {
+            return Err(
+                "执行加密迁移包前请先在设置中解锁保险库（需与源端相同密钥材料）".to_string(),
+            );
+        }
+    }
     let bundle_text = canonical_bundle.display().to_string();
     let title = canonical_bundle
         .file_name()
@@ -2410,6 +2421,7 @@ fn migration_run_start(
     let request = json!({
         "bundle_path": bundle_text,
         "part_size": part_size.unwrap_or(8 * 1024 * 1024),
+        "encrypted": encrypted,
     });
     let state = app.state::<AppState>();
     let job = state
@@ -2418,8 +2430,8 @@ fn migration_run_start(
     Ok(json!({"job": job}))
 }
 
-/// Export an unencrypted migration bundle (plaintext file payloads plus
-/// account metadata) into a new directory on this machine.
+/// Export a migration bundle (plaintext or vault-key encrypted file payloads
+/// plus account metadata) into a new directory on this machine.
 #[tauri::command]
 fn migration_bundle_export(
     data_dir: Option<String>,
@@ -2427,6 +2439,7 @@ fn migration_bundle_export(
     destination: String,
     source_account: String,
     target_account: String,
+    encrypted: Option<bool>,
 ) -> Result<Value, String> {
     if !destination.trim().is_empty() {
         let root = repository_root(data_dir.clone(), &app);
@@ -2457,6 +2470,31 @@ fn migration_bundle_export(
         }
     }
     let root = repository_root(data_dir, &app);
+    if encrypted.unwrap_or(false) {
+        let key = {
+            let state = app.state::<AppState>();
+            let guard = state
+                .vault_key
+                .lock()
+                .map_err(|_| "state busy".to_string())?;
+            (*guard).ok_or_else(|| "导出加密迁移包前请先在设置中解锁保险库".to_string())?
+        };
+        let chunk_size = tele_drive_cli::encryption::configured_chunk_size(&root)
+            .map_err(|error| error.to_string())?
+            .unwrap_or(1024 * 1024);
+        let mut engine = open_engine(&root)?;
+        let report = engine
+            .export_encrypted_migration_bundle_with_options(
+                Path::new(destination.trim()),
+                &source_account,
+                &target_account,
+                &tele_drive_core::backup::MigrationBundleOptions::default(),
+                &key,
+                chunk_size,
+            )
+            .map_err(|error| error.to_string())?;
+        return serde_json::to_value(report).map_err(|error| error.to_string());
+    }
     let mut engine = open_engine(&root)?;
     let report = engine
         .export_migration_bundle(
@@ -5559,12 +5597,21 @@ mod tests {
 
         write_manifest(&manifest("111", false, "download_reupload"))?;
         assert!(validate_migration_target(&root, &bundle_text).is_err());
-        write_manifest(&manifest("222", true, "download_reupload"))?;
+        write_manifest(&manifest("111", true, "download_reupload"))?;
         assert!(validate_migration_target(&root, &bundle_text).is_err());
         write_manifest(&manifest("222", false, "same_group_takeover"))?;
         assert!(validate_migration_target(&root, &bundle_text).is_err());
 
+        // Both plaintext and vault-key encrypted download/re-upload bundles are
+        // accepted when the target account matches the active space.
         write_manifest(&manifest("222", false, "download_reupload"))?;
+        assert!(!tele_drive_cli::migration::manifest_encrypted(&bundle)?);
+        assert_eq!(
+            validate_migration_target(&root, &bundle_text)?,
+            bundle.canonicalize()?
+        );
+        write_manifest(&manifest("222", true, "download_reupload"))?;
+        assert!(tele_drive_cli::migration::manifest_encrypted(&bundle)?);
         assert_eq!(
             validate_migration_target(&root, &bundle_text)?,
             bundle.canonicalize()?

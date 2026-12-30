@@ -3507,6 +3507,7 @@ function render() {
                 <button class="button secondary" type="button" data-migration-btn="refresh">${escapeHtml(t('migration.refreshJobs'))}</button>
               </div>
               <p class="timeline-note">${escapeHtml(t('migration.exportBundleHint'))}</p>
+              <label class="migration-check"><input type="checkbox" data-migration-encrypted /> <span>${escapeHtml(t('migration.exportEncryptedOption'))}</span></label>
               <div class="recovery-actions">
                 <button class="button secondary" type="button" data-migration-btn="export-bundle">${escapeHtml(t('migration.exportBtn'))}</button>
               </div>
@@ -6353,29 +6354,32 @@ async function exportMigrationBundleFromForm() {
   }
   const destination = await saveFile({ defaultPath: `migration-bundle-${source}-to-${target}` })
   if (!destination) return
+  const encrypted = card?.querySelector<HTMLInputElement>('[data-migration-encrypted]')?.checked ?? false
   openRiskDialog({
     level: 'yellow',
     title: t('migration.exportBtn'),
-    body: t('migration.exportBundleHint'),
+    body: t(encrypted ? 'migration.exportEncryptedHint' : 'migration.exportBundleHint'),
     action: t('migration.exportBtn'),
-    risk: t('migration.exportRisk'),
-    onConfirm: () => void runExportMigrationBundle(destination, source, target),
+    risk: t(encrypted ? 'migration.exportEncryptedRisk' : 'migration.exportRisk'),
+    onConfirm: () => void runExportMigrationBundle(destination, source, target, encrypted),
   })
 }
 
-async function runExportMigrationBundle(destination: string, sourceAccount: string, targetAccount: string) {
+async function runExportMigrationBundle(destination: string, sourceAccount: string, targetAccount: string, encrypted = false) {
   if (!invoke) return
   try {
-    const report = await invoke<{ backup?: { directory?: string; files?: number; bytes?: number }; manifest?: string }>('migration_bundle_export', {
+    const report = await invoke<{ backup?: { directory?: string; files?: number; bytes?: number }; manifest?: string; encrypted?: boolean }>('migration_bundle_export', {
       dataDir: await repositoryRoot(),
       destination,
       sourceAccount,
       targetAccount,
+      encrypted,
     })
     const dir = report.backup?.directory ?? destination
     const input = document.querySelector<HTMLInputElement>('[data-migration-bundle]')
     if (input) input.value = dir
-    showMigrationReport([t('migration.exported', {
+    const wasEncrypted = report.encrypted ?? encrypted
+    showMigrationReport([t(wasEncrypted ? 'migration.exportedEncrypted' : 'migration.exported', {
       files: report.backup?.files ?? 0,
       bytes: formatBytes(report.backup?.bytes ?? 0),
       path: report.manifest ?? dir,
