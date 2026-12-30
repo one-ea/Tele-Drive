@@ -208,16 +208,29 @@ jobs:
         if: steps.config.outputs.enabled == 'true' && steps.authorize.outputs.enabled != 'false' && steps.triage.outputs.skip_review != 'true'
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
+          # Optional fine-grained PAT (issues: write) as CODERABBIT_TRIGGER_TOKEN so the
+          # @coderabbitai review comment is posted by a user account; defaults to github-actions[bot].
+          GH_TOKEN: ${{ secrets.CODERABBIT_TRIGGER_TOKEN || github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number || inputs.pr_number }}
           TRIAGE_TIER: ${{ steps.triage.outputs.review_tier }}
+          CODERABBIT_TRIGGER: ${{ vars.PR_AGENT_CODERABBIT_TRIGGER || 'deep' }}
         run: |
           set -euo pipefail
+          mode="${CODERABBIT_TRIGGER,,}"
+          if [[ "$mode" == "off" || "$mode" == "false" || "$mode" == "disabled" ]]; then
+            echo "::notice::CodeRabbit trigger disabled (PR_AGENT_CODERABBIT_TRIGGER=$mode)."
+            exit 0
+          fi
+          if [[ "$mode" == "deep" && "$TRIAGE_TIER" != "deep" ]]; then
+            echo "::notice::CodeRabbit trigger skipped for tier=$TRIAGE_TIER (set PR_AGENT_CODERABBIT_TRIGGER=all to include standard)."
+            exit 0
+          fi
           if [[ "$TRIAGE_TIER" != "standard" && "$TRIAGE_TIER" != "deep" ]]; then
             echo "::notice::CodeRabbit trigger skipped (tier=$TRIAGE_TIER)."
             exit 0
           fi
-          [[ "$PR_NUMBER" =~ ^[0-9]+$ ]] || { echo "::warning::PR_NUMBER missing; skipping CodeRabbit label."; exit 0; }
+          [[ "$PR_NUMBER" =~ ^[0-9]+$ ]] || { echo "::warning::PR_NUMBER missing; skipping CodeRabbit trigger."; exit 0; }
+          # Label also enables automatic CodeRabbit reviews once the repository reaches 10+ stars.
           gh label create coderabbit-review --repo "$GITHUB_REPOSITORY" --color 0E8A16 --description "Trigger CodeRabbit second-opinion review" --force >/dev/null 2>&1 || true
           existing=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/labels" --jq '.[].name' 2>/dev/null || true)
           if echo "$existing" | grep -qx 'coderabbit-review'; then
@@ -225,6 +238,16 @@ jobs:
           else
             gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/labels" -f 'labels[]=coderabbit-review' >/dev/null
             echo "::notice::Added coderabbit-review label to trigger CodeRabbit review."
+          fi
+          # Under 10 stars CodeRabbit disables automatic reviews; a per-commit command comment requests one.
+          head_sha=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '.head.sha' 2>/dev/null || echo "")
+          marker="<!-- jev-coderabbit-trigger:${head_sha} -->"
+          comments=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments?per_page=100" --jq '.[].body' 2>/dev/null || true)
+          if echo "$comments" | grep -qF "$marker"; then
+            echo "::notice::CodeRabbit trigger comment already posted for commit ${head_sha:0:7}."
+          else
+            gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" -f body="$marker"$'\n'"@coderabbitai review" >/dev/null
+            echo "::notice::Posted @coderabbitai review trigger comment for commit ${head_sha:0:7}."
           fi
 
       - name: Run PR-Agent (pinned v0.51.0 image digest)
