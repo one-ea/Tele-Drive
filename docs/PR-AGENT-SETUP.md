@@ -22,7 +22,7 @@ Tele-Drive 使用开源 [PR-Agent](https://github.com/The-PR-Agent/pr-agent)（M
 | Variable `PR_AGENT_REASONING_EFFORT` | `max` | 当 `PR_AGENT_MODEL` 不带 `#后缀` 时使用的推理强度 |
 | （自动派生）`DYNACONF_CONFIG__ADDITIONAL_REASONING_EFFORT_MODELS` | `["deepseek-v4.1-flash-free"]` | workflow 从 `PR_AGENT_MODEL` 去掉 `openai/` 前缀自动生成并导出，让 PR-Agent 对自定义 OpenAI 兼容模型转发 `reasoning_effort`；换模型无需额外变量 |
 | Variable `PR_AGENT_CUSTOM_MAX_TOKENS` | `320000` | 模型上下文上限 320K（官方网关 `/models` 标称 198000 偏保守，实际可突破 198K 到 320K） |
-| Variable `PR_AGENT_MAX_OUTPUT_TOKENS` | `32768` | 输出上限（官方网关 max_output_tokens=65536，为 max 推理链留足空间） |
+| Variable `PR_AGENT_MAX_OUTPUT_TOKENS` | `65536` | 输出上限 64K（官方模型输出上限 64K，为 `#max` 推理链 + 完整审查报告预留） |
 | Variable `PR_AGENT_TRIAGE` | `true` | 启用 Jev 前置分诊与路由；设为 `false` 可关闭 |
 | Variable `PR_AGENT_TRIAGE_MODEL` | `jev-1.13-free`（默认） | Jev 模型 ID |
 | Variable `PR_AGENT_AUTO_DESCRIBE` | 默认 `true` | 自动生成中文 PR 描述 |
@@ -32,7 +32,7 @@ Tele-Drive 使用开源 [PR-Agent](https://github.com/The-PR-Agent/pr-agent)（M
 | 模型 | 端点 | 能力 | 用途 |
 | --- | --- | --- | --- |
 | `jev-1.13-free` | `POST /v1/systemone`（`{model, state, questions}`） | `choice` / `noul` / `score`，无自由文本；quota_multiplier 0.2 | 变更分类、风险等级、专项重点、5 项护栏概率 |
-| `deepseek-v4.1-flash-free`（`#max`） | `POST /v1/chat/completions`（经 PR-Agent/LiteLLM） | **320K 上下文**（官方网关 `/models` 标称 198K，实际可突破 198K 到 320K）/ 最大 65536 输出，`reasoning_effort=max` | 中文 PR 描述、深度代码审查、行内修复建议、风险评级/合并建议/优先文件 |
+| `deepseek-v4.1-flash-free`（`#max`） | `POST /v1/chat/completions`（经 PR-Agent/LiteLLM） | **320K 上下文**（官方网关 `/models` 标称 198K，实际可突破 198K 到 320K）/ **64K（65536）最大输出**，`reasoning_effort=max` | 中文 PR 描述、深度代码审查、行内修复建议、风险评级/合并建议/优先文件 |
 
 ---
 

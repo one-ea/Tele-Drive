@@ -203,6 +203,30 @@ jobs:
             echo "review_tier=standard" >> "$GITHUB_OUTPUT"
           }
 
+      - name: Trigger CodeRabbit second-opinion review
+        id: coderabbit
+        if: steps.config.outputs.enabled == 'true' && steps.authorize.outputs.enabled != 'false' && steps.triage.outputs.skip_review != 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number || inputs.pr_number }}
+          TRIAGE_TIER: ${{ steps.triage.outputs.review_tier }}
+        run: |
+          set -euo pipefail
+          if [[ "$TRIAGE_TIER" != "standard" && "$TRIAGE_TIER" != "deep" ]]; then
+            echo "::notice::CodeRabbit trigger skipped (tier=$TRIAGE_TIER)."
+            exit 0
+          fi
+          [[ "$PR_NUMBER" =~ ^[0-9]+$ ]] || { echo "::warning::PR_NUMBER missing; skipping CodeRabbit label."; exit 0; }
+          gh label create coderabbit-review --repo "$GITHUB_REPOSITORY" --color 0E8A16 --description "Trigger CodeRabbit second-opinion review" --force >/dev/null 2>&1 || true
+          existing=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/labels" --jq '.[].name' 2>/dev/null || true)
+          if echo "$existing" | grep -qx 'coderabbit-review'; then
+            echo "::notice::PR already labeled coderabbit-review."
+          else
+            gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/labels" -f 'labels[]=coderabbit-review' >/dev/null
+            echo "::notice::Added coderabbit-review label to trigger CodeRabbit review."
+          fi
+
       - name: Run PR-Agent (pinned v0.51.0 image digest)
         id: run_agent
         if: steps.config.outputs.enabled == 'true' && steps.authorize.outputs.enabled != 'false' && steps.triage.outputs.skip_review != 'true'
@@ -221,7 +245,7 @@ jobs:
           DYNACONF_CONFIG__FALLBACK_MODELS: '[]'
           DYNACONF_CONFIG__CUSTOM_MODEL_MAX_TOKENS: ${{ steps.config.outputs.max_tokens }}
           DYNACONF_CONFIG__MAX_MODEL_TOKENS: ${{ steps.config.outputs.max_tokens }}
-          DYNACONF_CONFIG__MAX_OUTPUT_TOKENS: ${{ vars.PR_AGENT_MAX_OUTPUT_TOKENS || '32768' }}
+          DYNACONF_CONFIG__MAX_OUTPUT_TOKENS: ${{ vars.PR_AGENT_MAX_OUTPUT_TOKENS || '65536' }}
           # DeepSeek v4.1 Flash Free "#max" variant => reasoning_effort=max on OpenAI-compatible requests.
           # (ADDITIONAL_REASONING_EFFORT_MODELS is derived and exported in the config step via GITHUB_ENV.)
           DYNACONF_CONFIG__REASONING_EFFORT: ${{ steps.config.outputs.reasoning_effort }}

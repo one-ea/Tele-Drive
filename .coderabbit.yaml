@@ -1,0 +1,113 @@
+# Tele-Drive repository-level configuration for CodeRabbit (second-opinion review).
+# The hosted PR-Agent + Jev triage pipeline is the primary reviewer; CodeRabbit is
+# triggered by the coderabbit-review label added automatically for standard/deep tiers.
+language: "zh-CN"
+reviews:
+  profile: "chill"
+  high_level_summary: true
+  high_level_summary_in_walkthrough: false
+  poem: false
+  review_status: true
+  collapse_walkthrough: true
+  changed_files_summary: true
+  sequence_diagrams: true
+  estimate_code_review_effort: true
+  assess_linked_issues: true
+  related_issues: false
+  related_prs: false
+  suggested_labels: false
+  suggested_reviewers: false
+  abort_on_close: true
+  merge_risk_instructions: |
+    Treat these as HIGH merge risk: crates/core/src/* (sync, conflict resolution,
+    deletion/overwrite, trash, staging, backup, recovery, SQLite migrations and
+    PRAGMA user_version, Engine repository.lock concurrency), crypto/credentials/
+    TDLib session code, Tauri IPC command/argument contract (src-tauri/src/lib.rs,
+    src/main.ts invoke), GitHub Actions workflows, release signing/manifest/update
+    verification, packaging scripts, and NSIS installer/uninstaller.
+    Treat docs-only, lockfile-only, comments, and isolated test-only changes as LOW risk.
+    Windows Beta packages are intentionally UNSIGNED (Authenticode NotSigned): never
+    treat the absence of code signing as a risk and never request code-signing
+    certificates, SmartScreen bypasses, or SignPath restoration.
+  auto_review:
+    enabled: true
+    drafts: false
+    base_branches:
+      - "^main$"
+    labels:
+      - "coderabbit-review"
+    auto_incremental_review: true
+    auto_pause_after_reviewed_commits: 3
+  path_filters:
+    - "!Cargo.lock"
+    - "!package-lock.json"
+    - "!src-tauri/gen/**"
+    - "!docs/THIRD-PARTY-NOTICES.md"
+    - "!docs/brand/**"
+  path_instructions:
+    - path: "crates/core/src/**"
+      instructions: |
+        - Sync/data safety: two-way sync must never silently overwrite diverged content;
+          keep_remote preserves local bytes in sync trash first; keep_both keeps both
+          versions; stored conflict resolutions clear only after success. Deletions
+          require explicit confirmation and bulk-deletion gating.
+        - SQLite migrations use PRAGMA user_version with an allowlist in
+          crates/core/src/lib.rs. Flag schema changes without a versioned idempotent
+          migration, updated allowlist arm, and fresh + upgrade migration tests.
+        - Engine::open holds an exclusive repository.lock. Flag long-running loops,
+          sleeps, awaits, network or UI calls that keep Engine (and the lock) held.
+        - Encryption/key derivation (local_crypto, staging_crypto, crypto) must not be
+          weakened; reject tampered inputs; never log or persist secrets in plaintext.
+    - path: "crates/cli/src/**"
+      instructions: |
+        - Never hardcode, log, or persist plaintext Telegram api_id/api_hash/phone/code/
+          2FA/passphrase, TDLib session material, encryption keys, release signing private
+          keys, or API tokens.
+        - Telegram/network: respect rate limits and retry-after with backoff; resumable
+          multipart/range uploads and downloads must verify offsets, lengths, and final
+          SHA-256; validate untrusted paths/archives against traversal and symlink tricks;
+          clean temp files on failure/cancel and return actionable errors.
+        - Release/update: Ed25519 signed manifests plus artifact size/SHA-256 verification;
+          update sources require HTTPS. Windows Beta is intentionally unsigned — never
+          request code signing, SmartScreen bypass, or SignPath.
+        - WinFsp mounted-drive writes are local staging only; uploads, sync, and
+          maintenance must pause while mounted.
+    - path: "src-tauri/src/**"
+      instructions: |
+        - Tauri 2 bare #[tauri::command] arguments must use camelCase keys in src/main.ts
+          invoke() object literals; snake_case keys are high-severity runtime bugs.
+          scripts/check-ipc-args.py must stay green; dynamic/spread invoke calls need tests.
+        - Never request code signing or restore Authenticode/SignPath requirements.
+    - path: "src/main.ts"
+      instructions: |
+        - Verify invoke() command names and camelCase argument keys against Rust
+          #[tauri::command] signatures; scripts/check-ipc-args.py must stay green.
+        - Every user-facing string must exist in both zh and en in src/i18n.ts with
+          matching keys; avoid unsafe innerHTML/insertAdjacentHTML with untrusted
+          filenames or metadata; respect Windows Classic tokens and panel structure.
+    - path: "src-tauri/nsis/**"
+      instructions: |
+        - Windows Beta packages remain UNSIGNED (Authenticode NotSigned). Do NOT request
+          code-signing certificates, SmartScreen bypasses, or SignPath restoration.
+        - Verify installer/uninstaller behavior, upgrade/downgrade handling, Restart
+          Manager usage, and removal of files without deleting user data.
+    - path: ".github/workflows/**"
+      instructions: |
+        - GitHub Actions: minimal permissions, no secrets exposed to fork PRs or
+          untrusted contexts, no PR-controlled expression injection in run blocks, keep
+          bot/fork guards and comment-command permission checks intact.
+        - Do NOT request code-signing certificates or SignPath restoration. Flag any
+          secret/private key/passphrase written to disk or logs.
+    - path: "scripts/**"
+      instructions: |
+        - Packaging/release scripts must keep Ed25519 manifest, artifact size/SHA-256,
+          HTTPS update source, and unsigned Windows Beta policy intact; verify CI gates
+          and fail-open/fail-closed behavior intentionally.
+        - Never request code signing or Authenticode certificates.
+    - path: "**/*.rs"
+      instructions: |
+        - Never introduce unwrap/expect on untrusted input in non-test code; new or
+          changed behavior needs Rust tests covering error and interruption paths.
+chat:
+  auto_reply: true
+  art: false
