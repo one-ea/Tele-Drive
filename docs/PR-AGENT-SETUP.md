@@ -8,7 +8,24 @@ Tele-Drive 使用开源 [PR-Agent](https://github.com/The-PR-Agent/pr-agent)（M
 
 ---
 
-## 1. 快速配置（只配 Secret + 按需配 Variables）
+## 1. 当前已生效配置（100MilionSeek 免费模型）
+
+Tele-Drive 当前已配置并实测通过使用 **100MilionSeek 免费 DeepSeek 渠道**：
+- Secret `PR_AGENT_API_KEY`：100MilionSeek 网关 API Key（已通过 `gh secret set` 加密存入 GitHub Secrets）。
+- Variable `PR_AGENT_API_BASE` = `https://cpa.roxilodz.eu.org/v1`
+- Variable `PR_AGENT_MODEL` = `openai/DeepSeek-V4.1-Flash-Free`
+- Variable `PR_AGENT_CUSTOM_MAX_TOKENS` = `128000`
+- Variable `PR_AGENT_MAX_OUTPUT_TOKENS` = `16384`（为推理模型的思考链预留足够输出 Token，避免 YAML 被截断）
+
+2026-12-30 端到端实测结果（测试 PR #1，已关闭未合并）：
+- 自动生成了中文 PR 描述（含变更摘要与 Mermaid 结构图）；
+- 审查耗时约 12 秒，消耗约 4,509 tokens（输入 3,359 / 输出 1,150）；
+- 精准识别了测试文件里故意植入的全部 4 个问题（硬编码密钥、日志泄露密钥、`fetch` 未检查 `response.ok`、嵌套字段未校验），发布为 4 条中文行内评论并附可直接提交的修复代码块；
+- 外部机器人（如 CodeRabbit）的评论触发的 `issue_comment` 事件被自动 `skipped`，无循环触发风险。
+
+如果需要换成其他 Key / 模型，按下面方法改 Secrets 或 Variables 即可立即覆盖生效。
+
+## 2. 手动修改配置（换 Key 或换模型时）
 
 在仓库页面打开 **Settings → Secrets and variables → Actions**。
 
