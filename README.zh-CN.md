@@ -6,7 +6,7 @@
 <p align="center"><strong>把 Telegram 文件整理成 Windows 桌面文件空间。</strong></p>
 
 <p align="center">
-  <img alt="版本 0.1.19" src="https://img.shields.io/badge/version-0.1.19-214e81?style=flat-square" />
+  <img alt="版本 0.1.20" src="https://img.shields.io/badge/version-0.1.20-214e81?style=flat-square" />
   <img alt="Windows 10/11 x64" src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078d7?style=flat-square" />
   <a href="https://github.com/one-ea/Tele-Drive/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/one-ea/Tele-Drive/actions/workflows/ci.yml/badge.svg?branch=main" /></a>
   <a href="LICENSE"><img alt="GPL-3.0-only" src="https://img.shields.io/badge/license-GPL--3.0--only-436953?style=flat-square" /></a>
@@ -45,7 +45,7 @@
 
 ## 发布状态
 
-当前开发版本为 **0.1.19 Beta**。请以 [GitHub Releases](https://github.com/one-ea/Tele-Drive/releases) 中实际列出的附件为准。当前 Windows 安装包和便携版未提供受信任 Authenticode 签名，Windows 可能显示未知发布者或 SmartScreen 提示。运行前请核对 `SHA256SUMS.txt`。桌面端不再自动检查更新。测试版本请使用独立数据并备份重要文件。
+当前开发版本为 **0.1.20 Beta**。请以 [GitHub Releases](https://github.com/one-ea/Tele-Drive/releases) 中实际列出的附件为准。当前 Windows 安装包和便携版未提供受信任 Authenticode 签名，Windows 可能显示未知发布者或 SmartScreen 提示。运行前请核对 `SHA256SUMS.txt`。桌面端不再自动检查更新。测试版本请使用独立数据并备份重要文件。
 
 ## 运行要求
 

@@ -2,7 +2,7 @@
 
 以下为本地版本里程碑，公开下载以实际发布的附件为准。 / These milestones describe local builds. Only published release assets are public downloads.
 
-## 未发布 · Unreleased
+## 0.1.20 Beta — 2026-12-30
 
 - 重构侧边导航为真实主页面路由（文件、传输任务、回收站、同步与导入、设置），替换不可用的占位入口；顶栏保留侧边快速队列抽屉。 / Rebuilt the sidebar around real main-area pages (Files, Tasks, Trash, Sync & imports, Settings), replacing placeholder links, while keeping the quick transfer drawer in the topbar.
 - 新增全屏“传输任务”页：统一展示远端 Telegram 任务与本地任务，支持按状态/来源筛选、本地任务分页、启动/暂停/继续/重试/重新入队/取消和重试全部失败任务；后台按批次执行并释放仓库锁，不阻塞界面查询；中断后未继续的任务明确显示为“已中断，可继续”。 / Added a full-screen Tasks page unifying remote Telegram and local tasks with status/source filters, local pagination, start/pause/resume/retry/requeue/cancel and retry-failed actions; background workers run in bounded batches so UI queries stay responsive, and interrupted uploads are labeled resumable.

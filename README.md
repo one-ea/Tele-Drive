@@ -6,7 +6,7 @@
 <p align="center"><strong>Telegram files, organized on your Windows desktop.</strong></p>
 
 <p align="center">
-  <img alt="Version 0.1.19" src="https://img.shields.io/badge/version-0.1.19-214e81?style=flat-square" />
+  <img alt="Version 0.1.20" src="https://img.shields.io/badge/version-0.1.20-214e81?style=flat-square" />
   <img alt="Windows 10/11 x64" src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078d7?style=flat-square" />
   <a href="https://github.com/one-ea/Tele-Drive/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/one-ea/Tele-Drive/actions/workflows/ci.yml/badge.svg?branch=main" /></a>
   <a href="LICENSE"><img alt="GPL-3.0-only" src="https://img.shields.io/badge/license-GPL--3.0--only-436953?style=flat-square" /></a>
@@ -45,7 +45,7 @@ The project combines a Rust core, a Tauri 2 desktop shell and a TypeScript inter
 
 ## Release status
 
-The current development version is **0.1.19 Beta**. Check [GitHub Releases](https://github.com/one-ea/Tele-Drive/releases) for available downloads and updates. Current Windows installer and portable packages are unsigned; Windows may show an unknown publisher or SmartScreen warning. Verify `SHA256SUMS.txt` before running them. The desktop app no longer checks for updates. Use isolated test data and keep independent backups.
+The current development version is **0.1.20 Beta**. Check [GitHub Releases](https://github.com/one-ea/Tele-Drive/releases) for available downloads and updates. Current Windows installer and portable packages are unsigned; Windows may show an unknown publisher or SmartScreen warning. Verify `SHA256SUMS.txt` before running them. The desktop app no longer checks for updates. Use isolated test data and keep independent backups.
 
 ## Requirements
 
