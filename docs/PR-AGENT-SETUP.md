@@ -32,6 +32,11 @@ Tele-Drive 当前已配置使用 **100MilionSeek 官方 API**（注意官方域�
   - 所有跳过阈值判断都在 Python 代码里确定执行，Jev 只输出固定选项与概率，不存在提示词注入风险。
 - 想关闭分诊：把 Variable `PR_AGENT_TRIAGE` 设为 `false` 即可，PR-Agent 行为立即恢复为每个非 Draft PR 都全量审查。
 
+2026-12-30 在官方域名 `https://100milionseek.top/v1` 的端到端实测（测试 PR #2 与 #3，均已关闭并删除分支）：
+- **代码 PR #2**：Jev 分诊识别 `change_type=code` 正常放行并注入分诊提示，PR-Agent 用 `openai/deepseek-v4.1-flash-free` 在 11.2s 内（3,353 输入 / 1,281 输出 tokens）完成中文审查，精准识别出非原子覆盖写文件导致原内容截断丢失的风险并给出原子替换修复代码；
+- **纯文档 PR #3**：Jev 分诊返回 `change_type=docs_only`（置信度 1.00）、`risk_level=low`、需要深度审查概率 `0.03`，脚本自动跳过 DeepSeek 审查容器（零聊天模型 Token 消耗），并在 PR 下发布了 Jev 分诊说明评论（全流程 21 秒完成）；
+- CodeRabbit 评论及本工作流 bot 评论触发的 `issue_comment` 均自动 `skipped`，无循环触发。
+
 早期在镜像渠道上的实测记录（2026-12-30，测试 PR #1，已关闭未合并）：
 - 自动生成了中文 PR 描述（含变更摘要与 Mermaid 结构图）；
 - 审查耗时约 12 秒，消耗约 4,509 tokens（输入 3,359 / 输出 1,150）；
