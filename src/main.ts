@@ -2817,6 +2817,7 @@ function rerender() {
   else if (activeMainPage === 'recovery') {
     void loadTimelineOptions()
     void loadRecoveryAuditPreview()
+    void loadMigrationJobs()
     if (timelinePath) void loadVersionTimeline(timelinePath)
   }
 }
@@ -2857,6 +2858,7 @@ function switchMainPage(page: MainPage, options?: { load?: boolean }) {
   } else if (page === 'recovery') {
     void loadTimelineOptions()
     void loadRecoveryAuditPreview()
+    void loadMigrationJobs()
   }
 }
 
@@ -3488,6 +3490,37 @@ function render() {
                 <div class="trash-list" data-recovery-audit-list></div>
               </div>
             </section>
+            <section class="browser-panel recovery-card" data-migration-card aria-labelledby="migration-section-title">
+              <div class="sync-section-heading"><h2 id="migration-section-title">${escapeHtml(t('migration.title'))}</h2><span class="sync-section-count" data-migration-job-count></span></div>
+              <p class="recovery-hint">${escapeHtml(t('migration.hint'))}</p>
+              <div class="migration-form-grid">
+                <label class="search-field"><span>${escapeHtml(t('migration.sourceAccount'))}</span><input data-migration-source type="text" inputmode="numeric" autocomplete="off" spellcheck="false" /></label>
+                <label class="search-field"><span>${escapeHtml(t('migration.targetAccount'))}</span><input data-migration-target type="text" inputmode="numeric" autocomplete="off" spellcheck="false" /></label>
+              </div>
+              <label class="migration-check"><input type="checkbox" data-migration-server-copy /> <span>${escapeHtml(t('migration.serverCopyAvailable'))}</span></label>
+              <label class="search-field migration-bundle-field"><span>${escapeHtml(t('migration.bundle'))}</span><input data-migration-bundle type="text" placeholder="${escapeHtml(t('migration.bundlePlaceholder'))}" autocomplete="off" spellcheck="false" /></label>
+              <div class="recovery-actions migration-actions">
+                <button class="button secondary" type="button" data-migration-btn="browse-bundle">${escapeHtml(t('migration.browseBundle'))}</button>
+                <button class="button secondary" type="button" data-migration-btn="use-current">${escapeHtml(t('migration.useCurrentSpace'))}</button>
+                <button class="button secondary" type="button" data-migration-btn="plan">${escapeHtml(t('migration.planBtn'))}</button>
+                <button class="button primary" type="button" data-migration-btn="plan-run">${escapeHtml(t('migration.planAndRun'))}</button>
+                <button class="button secondary" type="button" data-migration-btn="refresh">${escapeHtml(t('migration.refreshJobs'))}</button>
+              </div>
+              <p class="timeline-note">${escapeHtml(t('migration.exportBundleHint'))}</p>
+              <div class="recovery-actions">
+                <button class="button secondary" type="button" data-migration-btn="export-bundle">${escapeHtml(t('migration.exportBtn'))}</button>
+              </div>
+              <p class="timeline-note">${escapeHtml(t('migration.exportEncryptedNote'))}</p>
+              <div class="recovery-report" data-migration-report hidden role="status"></div>
+              <div class="timeline-group">
+                <h3 class="timeline-group-title">${escapeHtml(t('migration.jobsTitle'))}</h3>
+                <div class="trash-list" data-migration-jobs><p class="space-empty">${escapeHtml(t('migration.jobsEmpty'))}</p></div>
+              </div>
+              <div class="timeline-group" data-migration-detail-wrap hidden>
+                <h3 class="timeline-group-title" data-migration-detail-title></h3>
+                <div class="trash-list" data-migration-detail-list></div>
+              </div>
+            </section>
           </section>
         </main>
         <aside class="transfer-drawer" aria-labelledby="transfer-heading"><div class="drawer-heading"><div><h2 id="transfer-heading" tabindex="-1">${escapeHtml(t('transfers.title'))}</h2><p id="transfer-count">${escapeHtml(t('transfers.loading'))}</p></div><button class="icon-button" id="close-transfers" aria-label="${escapeHtml(t('transfers.close'))}">${icon('close')}</button></div><div class="transfer-body"><p class="drawer-empty">${escapeHtml(t('transfers.loading'))}</p></div></aside>
@@ -3626,6 +3659,7 @@ function render() {
       <div class="settings-inline">
         <button class="setting-button" type="button" data-settings-action="diagnostics-export">${escapeHtml(t('settings.diagnostics.export'))}<span>${escapeHtml(t('settings.diagnostics.exportSub'))}</span></button>
         <button class="setting-button" type="button" data-settings-action="logs-view">${escapeHtml(t('settings.logs.view'))}<span>${escapeHtml(t('settings.logs.viewSub'))}</span></button>
+        <button class="setting-button" type="button" data-settings-action="licenses-open">${escapeHtml(t('settings.openLicenses'))}<span>${escapeHtml(t('settings.openLicensesSub'))}</span></button>
       </div>
     </div>
     <div class="settings-section" id="settings-appearance">
@@ -3815,6 +3849,9 @@ function render() {
     } else if (action === 'backup-export') {
       settings.close()
       void exportBackupFlow()
+    } else if (action === 'licenses-open') {
+      settings.close()
+      void openLicensesDialog()
     } else if (action === 'diagnostics-export') {
       settings.close()
       void exportDiagnosticsFlow()
@@ -4058,6 +4095,21 @@ function render() {
   relinkDialog.querySelector<HTMLButtonElement>('[data-relink-save]')?.addEventListener('click', () => void saveImportRelink())
   document.body.append(relinkDialog)
 
+  const licensesDialog = document.createElement('dialog')
+  licensesDialog.id = 'licenses-dialog'
+  licensesDialog.className = 'settings-dialog license-dialog'
+  licensesDialog.innerHTML = `<form method="dialog" class="settings-card license-card">
+    <div class="settings-heading"><div><span class="eyebrow">${escapeHtml(t('settings.openLicenses'))}</span><h2>${escapeHtml(t('licenses.title'))}</h2></div><button class="icon-button" value="cancel" aria-label="${escapeHtml(t('common.close'))}">${icon('close')}</button></div>
+    <div class="settings-section">
+      <p class="settings-hint">${escapeHtml(t('licenses.meta'))}</p>
+      <label class="search-field license-filter-field"><input type="search" data-license-filter placeholder="${escapeHtml(t('licenses.filterPlaceholder'))}" autocomplete="off" spellcheck="false" /></label>
+      <pre class="license-pre" data-license-content tabindex="0">${escapeHtml(t('licenses.loading'))}</pre>
+    </div>
+    <div class="settings-footer"><button class="button secondary" value="cancel">${escapeHtml(t('common.close'))}</button></div>
+  </form>`
+  licensesDialog.querySelector<HTMLInputElement>('[data-license-filter]')?.addEventListener('input', () => renderLicenseFilter())
+  document.body.append(licensesDialog)
+
   applySettingsValues()
   applyNetworkForm()
   updateTransfers()
@@ -4283,6 +4335,7 @@ function bindInteractions() {
   bindSyncCenterPanel()
   bindRecentSearchPanels()
   bindRecoveryPanel()
+  bindMigrationPanel()
 }
 
 // Delegated handlers are attached once per shell render: task rows and trash rows
@@ -5266,8 +5319,8 @@ async function startSyncRun(profile: SyncProfile, forceMassDelete = false) {
   try {
     await invoke('sync_run_start', {
       dataDir: await repositoryRoot(),
-      profile_id: profile.id,
-      force_mass_delete: forceMassDelete,
+      profileId: profile.id,
+      forceMassDelete,
     })
     syncPreview = null
     renderSyncPreview()
@@ -5296,7 +5349,7 @@ async function loadSyncRuns(profileId: number) {
     return
   }
   try {
-    const runs = await invoke<SyncRun[]>('sync_runs', { dataDir: await repositoryRoot(), profile_id: profileId })
+    const runs = await invoke<SyncRun[]>('sync_runs', { dataDir: await repositoryRoot(), profileId: profileId })
     if (runs.length === 0) {
       list.innerHTML = `<p class="space-empty">${escapeHtml(t('settings.sync.runsEmpty'))}</p>`
       return
@@ -5337,7 +5390,7 @@ async function toggleSyncRunEntries(runId: number) {
     return
   }
   try {
-    const entries = await invoke<SyncDiffEntry[]>('sync_run_entries', { dataDir: await repositoryRoot(), run_id: runId })
+    const entries = await invoke<SyncDiffEntry[]>('sync_run_entries', { dataDir: await repositoryRoot(), runId })
     if (entries.length === 0) {
       target.innerHTML = `<p class="settings-hint">${escapeHtml(t('settings.sync.runEntriesEmpty'))}</p>`
     } else {
@@ -5634,6 +5687,7 @@ function bindRecoveryPanel() {
     if (!button || button.disabled || !panel.contains(button)) return
     if (button.dataset.recoverySettings !== undefined) {
       openSettingsDialog()
+      document.querySelector<HTMLButtonElement>('#settings-dialog [data-settings-jump="settings-recovery"]')?.click()
       return
     }
     if (button.dataset.recoveryRefresh !== undefined) {
@@ -6053,6 +6107,345 @@ async function loadRecoveryAuditPreview() {
   }
 }
 
+let licensesCacheText: string | null = null
+
+async function openLicensesDialog() {
+  const dialog = document.querySelector<HTMLDialogElement>('#licenses-dialog')
+  if (!dialog) return
+  dialog.showModal()
+  if (licensesCacheText !== null) {
+    renderLicenseFilter()
+    return
+  }
+  const pre = dialog.querySelector<HTMLElement>('[data-license-content]')
+  if (pre) pre.textContent = t('licenses.loading')
+  if (!invoke) {
+    if (pre) pre.textContent = t('notice.actionUnavailable')
+    return
+  }
+  try {
+    licensesCacheText = await invoke<string>('third_party_notices')
+    renderLicenseFilter()
+  } catch (error) {
+    if (pre) pre.textContent = friendlyError(error)
+  }
+}
+
+function renderLicenseFilter() {
+  const pre = document.querySelector<HTMLElement>('[data-license-content]')
+  if (!pre || licensesCacheText === null) return
+  const query = document.querySelector<HTMLInputElement>('[data-license-filter]')?.value.trim().toLowerCase() ?? ''
+  if (!query) {
+    pre.textContent = licensesCacheText
+    return
+  }
+  const blocks = licensesCacheText.split(/\n\n+/)
+  const matched = blocks.filter((block) => block.toLowerCase().includes(query)).slice(0, 150)
+  pre.textContent = matched.length > 0 ? matched.join('\n\n') : t('migration.jobsEmpty')
+}
+
+type MigrationJobInfo = {
+  id: number
+  source_account_id: string
+  target_account_id: string
+  path: string
+  status: string
+  bundle_path?: string | null
+}
+type MigrationJobEntry = {
+  job: MigrationJobInfo
+  summary: { job_id: number; total_items: number; pending_items: number; failed_items: number; verified_items: number; uploaded_items: number; skipped_items: number }
+}
+type MigrationItemRow = {
+  source_path: string
+  target_path: string
+  status: string
+  size?: number
+  target_message_id?: number | null
+  target_version?: number | null
+  error?: string | null
+}
+
+let migrationJobsCache: MigrationJobEntry[] = []
+let migrationDetailId: number | null = null
+let migrationDetailCache: MigrationItemRow[] = []
+
+function bindMigrationPanel() {
+  const panel = document.querySelector<HTMLElement>('[data-migration-card]')
+  if (!panel) return
+  panel.addEventListener('click', (event) => {
+    if (!(event.target instanceof Element)) return
+    const button = event.target.closest<HTMLButtonElement>('button')
+    if (!button || button.disabled || !panel.contains(button)) return
+    const runJobId = button.dataset.migrationRunJob
+    if (runJobId !== undefined) {
+      const entry = migrationJobsCache.find((item) => item.job.id === Number(runJobId))
+      if (entry?.job.bundle_path) confirmRunMigrationBundle(entry.job.bundle_path)
+      return
+    }
+    const detailId = button.dataset.migrationDetail
+    if (detailId !== undefined) {
+      void loadMigrationDetail(Number(detailId))
+      return
+    }
+    const action = button.dataset.migrationBtn
+    if (!action) return
+    if (action === 'browse-bundle') {
+      void browseMigrationBundle()
+    } else if (action === 'use-current') {
+      const userId = desktopStatus.session?.user_id
+      if (userId) {
+        const input = panel.querySelector<HTMLInputElement>('[data-migration-target]')
+        if (input) input.value = String(userId)
+        const source = panel.querySelector<HTMLInputElement>('[data-migration-source]')
+        if (source && !source.value) source.focus()
+      } else {
+        showNotice(t('login.requiredForAction'))
+      }
+    } else if (action === 'plan') {
+      void planMigrationFromForm(false)
+    } else if (action === 'plan-run') {
+      void planMigrationFromForm(true)
+    } else if (action === 'refresh') {
+      void loadMigrationJobs()
+    } else if (action === 'export-bundle') {
+      void exportMigrationBundleFromForm()
+    }
+  })
+}
+
+function showMigrationReport(lines: string[], ok = true) {
+  showRecoveryReport('[data-migration-report]', lines, ok)
+}
+
+function migrationFormIds(requireBoth = true): { source: string; target: string; bundle: string; serverCopy: boolean } | null {
+  const card = document.querySelector<HTMLElement>('[data-migration-card]')
+  const source = card?.querySelector<HTMLInputElement>('[data-migration-source]')?.value.trim() ?? ''
+  const target = (card?.querySelector<HTMLInputElement>('[data-migration-target]')?.value.trim() ?? '') || String(desktopStatus.session?.user_id ?? '')
+  const bundle = card?.querySelector<HTMLInputElement>('[data-migration-bundle]')?.value.trim() ?? ''
+  const serverCopy = card?.querySelector<HTMLInputElement>('[data-migration-server-copy]')?.checked ?? false
+  if ((requireBoth && (!source || !target)) || (source && !/^\d+$/.test(source)) || (target && !/^\d+$/.test(target))) {
+    showMigrationReport([t('migration.invalidIds')], false)
+    return null
+  }
+  return { source, target, bundle, serverCopy }
+}
+
+function migrationPathLabel(path: string) {
+  const key = `migration.path.${path}` as Parameters<typeof t>[0]
+  const label = t(key)
+  return label === key ? path : label
+}
+
+async function browseMigrationBundle() {
+  if (!openFiles) {
+    showNotice(t('notice.actionUnavailable'))
+    return
+  }
+  const selected = pickSinglePath(await openFiles({ directory: true, multiple: false }))
+  if (!selected) return
+  const input = document.querySelector<HTMLInputElement>('[data-migration-bundle]')
+  if (input) input.value = selected
+}
+
+async function planMigrationFromForm(runNow: boolean) {
+  if (!invoke) {
+    showNotice(t('notice.actionUnavailable'))
+    return
+  }
+  const form = migrationFormIds(true)
+  if (!form || !form.source || !form.target) {
+    showMigrationReport([t('migration.invalidIds')], false)
+    return
+  }
+  try {
+    const plan = await invoke<{ path?: string; job?: { id: number; source_account_id?: string; target_account_id?: string } }>('migration_plan', {
+      dataDir: await repositoryRoot(),
+      sourceAccount: form.source,
+      targetAccount: form.target,
+      sourceSpace: null,
+      targetSpace: null,
+      serverCopyAvailable: form.serverCopy,
+      bundle: form.bundle || null,
+    })
+    const path = String(plan.path ?? '')
+    showMigrationReport([t('migration.planResult', {
+      path: migrationPathLabel(path),
+      id: plan.job?.id ?? 0,
+      source: plan.job?.source_account_id ?? form.source,
+      target: plan.job?.target_account_id ?? form.target,
+    })])
+    await loadMigrationJobs()
+    if (runNow) {
+      if (path !== 'download_reupload') {
+        showMigrationReport([t('migration.notExecutable', { path: migrationPathLabel(path) })], false)
+        return
+      }
+      if (!form.bundle) {
+        showMigrationReport([t('migration.needBundle')], false)
+        return
+      }
+      confirmRunMigrationBundle(form.bundle)
+    }
+  } catch (error) {
+    showMigrationReport([t('migration.loadJobsFailed', { error: friendlyError(error) })], false)
+  }
+}
+
+function confirmRunMigrationBundle(bundlePath: string) {
+  if (!invoke) {
+    showNotice(t('notice.actionUnavailable'))
+    return
+  }
+  if (isMounted()) {
+    showNotice(t('notice.mountBlocksWrites'))
+    return
+  }
+  if (!desktopStatus.session?.credentials_loaded) {
+    showNotice(t('login.requiredForAction'))
+    openLoginDialog()
+    return
+  }
+  openRiskDialog({
+    level: 'red',
+    title: t('migration.runConfirmTitle'),
+    body: t('migration.runConfirmBody'),
+    action: t('migration.planAndRun'),
+    risk: t('migration.runConfirmRisk'),
+    acknowledge: true,
+    onConfirm: () => void startMigrationBundle(bundlePath),
+  })
+}
+
+async function startMigrationBundle(bundlePath: string) {
+  if (!invoke) return
+  try {
+    const result = await invoke<{ job?: { title?: string; id?: string } }>('migration_run_start', {
+      dataDir: await repositoryRoot(),
+      bundlePath,
+      partSize: 8 * 1024 * 1024,
+    })
+    const title = result.job?.title ?? bundlePath
+    showMigrationReport([t('migration.queued', { title })])
+    showNotice(t('migration.queued', { title }))
+    await Promise.all([loadJobs(), loadMigrationJobs()])
+  } catch (error) {
+    showMigrationReport([t('migration.loadJobsFailed', { error: friendlyError(error) })], false)
+  }
+}
+
+async function exportMigrationBundleFromForm() {
+  if (!invoke || !saveFile) {
+    showNotice(t('notice.actionUnavailable'))
+    return
+  }
+  const card = document.querySelector<HTMLElement>('[data-migration-card]')
+  let source = card?.querySelector<HTMLInputElement>('[data-migration-source]')?.value.trim() ?? ''
+  const target = card?.querySelector<HTMLInputElement>('[data-migration-target]')?.value.trim() ?? ''
+  if (!source && desktopStatus.session?.user_id) source = String(desktopStatus.session.user_id)
+  if (!/^\d+$/.test(source) || !/^\d+$/.test(target)) {
+    showMigrationReport([t('migration.invalidIds')], false)
+    return
+  }
+  if (source === target) {
+    showMigrationReport([t('migration.idsMustDiffer')], false)
+    return
+  }
+  const destination = await saveFile({ defaultPath: `migration-bundle-${source}-to-${target}` })
+  if (!destination) return
+  openRiskDialog({
+    level: 'yellow',
+    title: t('migration.exportBtn'),
+    body: t('migration.exportBundleHint'),
+    action: t('migration.exportBtn'),
+    risk: t('migration.exportRisk'),
+    onConfirm: () => void runExportMigrationBundle(destination, source, target),
+  })
+}
+
+async function runExportMigrationBundle(destination: string, sourceAccount: string, targetAccount: string) {
+  if (!invoke) return
+  try {
+    const report = await invoke<{ backup?: { directory?: string; files?: number; bytes?: number }; manifest?: string }>('migration_bundle_export', {
+      dataDir: await repositoryRoot(),
+      destination,
+      sourceAccount,
+      targetAccount,
+    })
+    const dir = report.backup?.directory ?? destination
+    const input = document.querySelector<HTMLInputElement>('[data-migration-bundle]')
+    if (input) input.value = dir
+    showMigrationReport([t('migration.exported', {
+      files: report.backup?.files ?? 0,
+      bytes: formatBytes(report.backup?.bytes ?? 0),
+      path: report.manifest ?? dir,
+    })])
+  } catch (error) {
+    showMigrationReport([t('migration.loadJobsFailed', { error: friendlyError(error) })], false)
+  }
+}
+
+async function loadMigrationJobs() {
+  const list = document.querySelector<HTMLElement>('[data-migration-jobs]')
+  if (!list) return
+  if (!invoke) {
+    list.innerHTML = `<p class="space-empty">${escapeHtml(t('notice.actionUnavailable'))}</p>`
+    return
+  }
+  try {
+    const entries = await invoke<MigrationJobEntry[]>('migration_jobs', { dataDir: await repositoryRoot() })
+    migrationJobsCache = entries
+    setText('[data-migration-job-count]', String(entries.length))
+    list.innerHTML = entries.length === 0
+      ? `<p class="space-empty">${escapeHtml(t('migration.jobsEmpty'))}</p>`
+      : entries.map(({ job, summary }) => {
+          const statusKey = `migration.status.${job.status}` as Parameters<typeof t>[0]
+          const statusLabel = t(statusKey) === statusKey ? job.status : t(statusKey)
+          const canRun = job.path === 'download_reupload' && Boolean(job.bundle_path) && job.status !== 'completed'
+          return `<article class="trash-row migration-job-row" data-migration-job-id="${job.id}">
+            <div class="trash-info"><strong>#${job.id} · ${escapeHtml(statusLabel)} · ${escapeHtml(migrationPathLabel(job.path))}</strong><span>${escapeHtml(`${job.source_account_id} → ${job.target_account_id}`)}${job.bundle_path ? ` · ${escapeHtml(job.bundle_path)}` : ''}</span><em>${escapeHtml(t('migration.summary', { total: summary.total_items, verified: summary.verified_items, pending: summary.pending_items, failed: summary.failed_items }))}</em></div>
+            <div class="trash-actions">${canRun ? `<button class="button secondary" type="button" data-migration-run-job="${job.id}">${escapeHtml(t('migration.runJob'))}</button>` : ''}<button class="button secondary" type="button" data-migration-detail="${job.id}">${escapeHtml(t('migration.detailBtn'))}</button></div>
+          </article>`
+        }).join('')
+    if (migrationDetailId !== null) renderMigrationDetailItems()
+  } catch (error) {
+    list.innerHTML = `<p class="space-empty">${escapeHtml(friendlyError(error))}</p>`
+  }
+}
+
+async function loadMigrationDetail(jobId: number) {
+  if (!invoke) return
+  migrationDetailId = jobId
+  try {
+    const status = await invoke<{ items?: MigrationItemRow[] }>('migration_status', {
+      dataDir: await repositoryRoot(),
+      jobId,
+    })
+    if (migrationDetailId !== jobId) return
+    migrationDetailCache = status.items ?? []
+    renderMigrationDetailItems()
+  } catch (error) {
+    showMigrationReport([t('migration.loadJobsFailed', { error: friendlyError(error) })], false)
+  }
+}
+
+function renderMigrationDetailItems() {
+  const wrap = document.querySelector<HTMLElement>('[data-migration-detail-wrap]')
+  const list = document.querySelector<HTMLElement>('[data-migration-detail-list]')
+  const title = document.querySelector<HTMLElement>('[data-migration-detail-title]')
+  if (!wrap || !list) return
+  wrap.hidden = false
+  if (title) title.textContent = `${t('migration.jobsTitle')} #${migrationDetailId}`
+  list.innerHTML = migrationDetailCache.length === 0
+    ? `<p class="space-empty">${escapeHtml(t('migration.jobsEmpty'))}</p>`
+    : migrationDetailCache.slice(0, 100).map((item) => {
+        const key = `migration.itemStatus.${item.status}` as Parameters<typeof t>[0]
+        const label = t(key) === key ? item.status : t(key)
+        const targetRef = item.target_message_id ? t('migration.targetMsg', { message: item.target_message_id, version: item.target_version ?? '' }) : ''
+        return `<article class="trash-row"><div class="trash-info"><strong>${escapeHtml(item.source_path)}</strong><span>${escapeHtml(`${label}${targetRef ? ` · ${targetRef}` : ''}`)}</span><em>${escapeHtml(item.error ?? item.target_path)}</em></div></article>`
+      }).join('')
+}
+
 function syncActionLabel(action: SyncDiffEntry['action']) {
   return t(`settings.sync.action.${action}` as Parameters<typeof t>[0])
 }
@@ -6206,7 +6599,7 @@ async function previewSyncProfile(profile: SyncProfile) {
   }
   try {
     const dataDir = await repositoryRoot()
-    const plan = await invoke<SyncPlan>('sync_plan', { dataDir, profile_id: profile.id, force_mass_delete: false })
+    const plan = await invoke<SyncPlan>('sync_plan', { dataDir, profileId: profile.id, forceMassDelete: false })
     syncPreview = { profileId: profile.id, plan }
     syncConflictCenter = await invoke<SyncConflictCenter>('sync_conflict_center', { dataDir }) ?? { pending: [], history: [] }
     renderSyncConflictCenter()
@@ -6343,12 +6736,12 @@ async function resolveSyncConflict(profileId: number, relativePath: string, reso
     const dataDir = await repositoryRoot()
     await invoke('sync_conflict_resolve', {
       dataDir,
-      profile_id: profileId,
-      relative_path: relativePath,
+      profileId,
+      relativePath,
       resolution,
     })
     const nextPlan = syncPreview && syncPreview.profileId === profileId
-      ? await invoke<SyncPlan>('sync_plan', { dataDir, profile_id: profileId, force_mass_delete: false })
+      ? await invoke<SyncPlan>('sync_plan', { dataDir, profileId, forceMassDelete: false })
       : null
     syncConflictCenter = await invoke<SyncConflictCenter>('sync_conflict_center', { dataDir }) ?? { pending: [], history: [] }
     if (nextPlan) {
@@ -6504,7 +6897,7 @@ async function saveImportRelink() {
     return
   }
   try {
-    await invoke('imported_relink', { dataDir: await repositoryRoot(), id, chat_id: chat, message_id: message, file_id: fileId })
+    await invoke('imported_relink', { dataDir: await repositoryRoot(), id, chatId: chat, messageId: message, fileId })
     dialog.close()
     showNotice(t('imports.relinked'))
     await loadImported()

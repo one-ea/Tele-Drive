@@ -1255,6 +1255,31 @@ fn run_job(app: &tauri::AppHandle, job_id: &str) {
                 Err(error) => failure_outcome(&cancel, error.as_ref(), locale),
             }
         }
+        "migration" => {
+            let bundle_path = job.request["bundle_path"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+            let part_size = job.request["part_size"].as_u64().unwrap_or(8 * 1024 * 1024);
+            match desktop::run_migration(
+                &stored.tdlib_path,
+                &root,
+                &stored.creds,
+                Path::new(&bundle_path),
+                part_size,
+                locale,
+                Some(observer),
+                Some(cancel.clone()),
+            ) {
+                Ok(value) if value["status"].as_str() == Some("completed") => Outcome::Done(value),
+                Ok(value) => Outcome::Failed {
+                    code: "error.migration_partial".into(),
+                    message: "账号迁移未全部完成，重试会跳过已验证文件并续传".into(),
+                    result: Some(value),
+                },
+                Err(error) => failure_outcome(&cancel, error.as_ref(), locale),
+            }
+        }
         "snapshot_pull" => {
             let watch_id = job.request["watch_id"].as_i64().unwrap_or_default();
             match desktop::run_snapshot_watch(
@@ -2314,6 +2339,139 @@ fn migration_status(
 ) -> Result<serde_json::Value, String> {
     let root = repository_root(data_dir, &app);
     tele_drive_cli::migration::status(&root, job_id).map_err(|error| error.to_string())
+}
+
+/// Validate an unencrypted migration bundle directory against the current
+/// target space receipt before enqueueing any remote writes. Returns the
+/// resolved bundle directory on success.
+fn validate_migration_target(root: &Path, bundle_path: &str) -> Result<PathBuf, String> {
+    let trimmed = bundle_path.trim();
+    if trimmed.is_empty() {
+        return Err("请填写迁移包目录路径".to_string());
+    }
+    let bundle = PathBuf::from(trimmed);
+    if !bundle.is_dir() {
+        return Err(format!("迁移包目录不存在: {trimmed}"));
+    }
+    let canonical_bundle = bundle.canonicalize().map_err(|error| error.to_string())?;
+    let canonical_root = root.canonicalize().map_err(|error| error.to_string())?;
+    if canonical_bundle.starts_with(&canonical_root) {
+        return Err("迁移包目录不能位于当前仓库目录内部".to_string());
+    }
+    let manifest_bytes = std::fs::read(canonical_bundle.join("migration.json"))
+        .map_err(|error| format!("无法读取 migration.json: {error}"))?;
+    let manifest: Value = serde_json::from_slice(&manifest_bytes)
+        .map_err(|error| format!("migration.json 解析失败: {error}"))?;
+    if manifest["format"] != "tele-drive-migration" || manifest["version"] != 1 {
+        return Err("目录中的 migration.json 不是受支持的 Tele-Drive 迁移清单".to_string());
+    }
+    if manifest["encrypted"].as_bool().unwrap_or(false) {
+        return Err(
+            "桌面执行器仅支持未加密迁移包；加密迁移包请通过 CLI 加密迁移命令执行".to_string(),
+        );
+    }
+    if manifest["path"]
+        .as_str()
+        .is_some_and(|p| p != "download_reupload")
+    {
+        return Err("桌面执行器当前仅支持 download_reupload 路径的迁移包".to_string());
+    }
+    let target_account = manifest["target_account_id"]
+        .as_str()
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| "迁移包缺少目标账号 ID".to_string())?;
+    let space_bytes = std::fs::read(root.join("telegram/space.json"))
+        .map_err(|_| "当前仓库尚未初始化就绪存储空间（缺少 telegram/space.json）".to_string())?;
+    let space: Value = serde_json::from_slice(&space_bytes).map_err(|error| error.to_string())?;
+    if space["status"] != "ready" {
+        return Err("当前存储空间未处于 ready 状态，请先在设置中完成空间初始化".to_string());
+    }
+    if space["account_id"].as_str() != Some(target_account) {
+        return Err("当前登录空间所属账号与迁移包目标账号不一致，已拒绝以防误传".to_string());
+    }
+    Ok(canonical_bundle)
+}
+
+#[tauri::command]
+fn migration_run_start(
+    data_dir: Option<String>,
+    app: tauri::AppHandle,
+    bundle_path: String,
+    part_size: Option<u64>,
+) -> Result<Value, String> {
+    require_credentials(&app)?;
+    let root = repository_root(data_dir, &app);
+    let canonical_bundle = validate_migration_target(&root, &bundle_path)?;
+    let bundle_text = canonical_bundle.display().to_string();
+    let title = canonical_bundle
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "migration".to_string());
+    let request = json!({
+        "bundle_path": bundle_text,
+        "part_size": part_size.unwrap_or(8 * 1024 * 1024),
+    });
+    let state = app.state::<AppState>();
+    let job = state
+        .queue
+        .enqueue(&root, "migration", &title, None, request, false)?;
+    Ok(json!({"job": job}))
+}
+
+/// Export an unencrypted migration bundle (plaintext file payloads plus
+/// account metadata) into a new directory on this machine.
+#[tauri::command]
+fn migration_bundle_export(
+    data_dir: Option<String>,
+    app: tauri::AppHandle,
+    destination: String,
+    source_account: String,
+    target_account: String,
+) -> Result<Value, String> {
+    if !destination.trim().is_empty() {
+        let root = repository_root(data_dir.clone(), &app);
+        let root_canon = root.canonicalize().ok();
+        let parent = Path::new(&destination)
+            .parent()
+            .unwrap_or(Path::new("."))
+            .to_path_buf();
+        let dest_abs = if parent.is_absolute() {
+            parent.join(Path::new(&destination).file_name().unwrap_or_default())
+        } else {
+            std::env::current_dir()
+                .unwrap_or(root.clone())
+                .join(&destination)
+        };
+        if let Some(root_c) = root_canon {
+            let mut probe = dest_abs.clone();
+            while !probe.exists() {
+                if !probe.pop() {
+                    break;
+                }
+            }
+            if let Ok(probe_c) = probe.canonicalize() {
+                if probe_c.starts_with(&root_c) || dest_abs.starts_with(&root_c) {
+                    return Err("迁移包导出目录不能位于当前仓库目录内部".to_string());
+                }
+            }
+        }
+    }
+    let root = repository_root(data_dir, &app);
+    let mut engine = open_engine(&root)?;
+    let report = engine
+        .export_migration_bundle(
+            Path::new(destination.trim()),
+            &source_account,
+            &target_account,
+        )
+        .map_err(|error| error.to_string())?;
+    serde_json::to_value(report).map_err(|error| error.to_string())
+}
+
+/// Full third-party license notices bundled into the application binary.
+#[tauri::command]
+fn third_party_notices() -> String {
+    include_str!("../../docs/THIRD-PARTY-NOTICES.md").to_string()
 }
 
 #[tauri::command]
@@ -4588,6 +4746,9 @@ pub fn run() {
             migration_jobs,
             migration_status,
             migration_plan,
+            migration_run_start,
+            migration_bundle_export,
+            third_party_notices,
             content_backup_export,
             content_backup_coverage,
             diagnostics_export,
@@ -5366,6 +5527,56 @@ mod tests {
             engine.export("/Batch/completed.bin", &exported)?;
             assert_eq!(std::fs::read(exported)?, bytes);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn migration_target_validation_enforces_bundle_and_account_boundaries(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let directory = tempfile::tempdir()?;
+        let root = directory.path().join("repo");
+        std::fs::create_dir_all(root.join("telegram"))?;
+        std::fs::write(
+            root.join("telegram/space.json"),
+            json!({"status":"ready","account_id":"222","chat_id":"-1009","operation_id":"a".repeat(64)})
+                .to_string(),
+        )?;
+        let bundle = directory.path().join("bundle");
+        std::fs::create_dir_all(&bundle)?;
+        let manifest = |target: &str, encrypted: bool, path: &str| {
+            json!({
+                "format": "tele-drive-migration",
+                "version": 1,
+                "source_account_id": "111",
+                "target_account_id": target,
+                "encrypted": encrypted,
+                "path": path,
+            })
+            .to_string()
+        };
+        let write_manifest = |text: &str| std::fs::write(bundle.join("migration.json"), text);
+        let bundle_text = bundle.display().to_string();
+
+        write_manifest(&manifest("111", false, "download_reupload"))?;
+        assert!(validate_migration_target(&root, &bundle_text).is_err());
+        write_manifest(&manifest("222", true, "download_reupload"))?;
+        assert!(validate_migration_target(&root, &bundle_text).is_err());
+        write_manifest(&manifest("222", false, "same_group_takeover"))?;
+        assert!(validate_migration_target(&root, &bundle_text).is_err());
+
+        write_manifest(&manifest("222", false, "download_reupload"))?;
+        assert_eq!(
+            validate_migration_target(&root, &bundle_text)?,
+            bundle.canonicalize()?
+        );
+
+        let inside = root.join("migration-bundle");
+        std::fs::create_dir_all(&inside)?;
+        std::fs::write(
+            inside.join("migration.json"),
+            manifest("222", false, "download_reupload"),
+        )?;
+        assert!(validate_migration_target(&root, &inside.display().to_string()).is_err());
         Ok(())
     }
 }

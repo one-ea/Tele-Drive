@@ -386,6 +386,38 @@ pub fn run_sync(
     })
 }
 
+/// Execute an unencrypted download/re-upload migration bundle into the active
+/// target space through the shared desktop runtime.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Desktop operation inputs are explicit"
+)]
+pub fn run_migration(
+    library: &Path,
+    root: &Path,
+    credentials: &Credentials,
+    bundle: &Path,
+    part_size: u64,
+    locale: Locale,
+    observer: Option<Observer>,
+    cancel: Option<Arc<AtomicBool>>,
+) -> Result<Value, Box<dyn Error>> {
+    credentials.validate()?;
+    let runtime = operation_runtime(credentials, observer, cancel);
+    telegram::with_desktop_runtime(runtime, || {
+        crate::migration::apply(
+            library,
+            root,
+            bundle,
+            &root.join("telegram/space.json"),
+            &root.join("telegram/catalogue.json"),
+            &root.join("telegram/migration/receipts"),
+            part_size,
+            locale,
+        )
+    })
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "Desktop operation inputs are explicit"

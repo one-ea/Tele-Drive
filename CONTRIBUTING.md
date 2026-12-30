@@ -57,6 +57,8 @@ $env:LIBCLANG_PATH = "$PWD\.local\libclang\libclang-18.1.1.data\platlib\clang\na
 cargo fmt --all -- --check
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
+python scripts/generate-third-party-notices.py --check
+python scripts/check-ipc-args.py
 npm run build
 npx playwright install chromium
 npm run test:ui
@@ -64,3 +66,5 @@ git diff --check
 ```
 
 使用 `npm run tauri dev` 启动桌面端。它会访问真实本地仓库；请在独立测试环境中验证写入、同步与删除。 / Start the desktop app with `npm run tauri dev`. It accesses the real local repository. Use an isolated environment to test writes, sync and deletions.
+
+桌面命令参数键名遵循 Tauri 2 默认 camelCase（例如 Rust `profile_id` 在 `invoke` 中对应 `profileId`）；CI 通过 `scripts/check-ipc-args.py` 校验字面量调用键名，防止 mock UI 测试漏检。 / Tauri 2 commands expect camelCase parameter keys by default (Rust `profile_id` maps to `profileId` in `invoke`). CI runs `scripts/check-ipc-args.py` to catch mismatches that mock-based UI tests cannot detect.

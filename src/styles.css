@@ -3646,6 +3646,79 @@ tbody tr.is-located > * {
   border-color: var(--bad-border);
 }
 
+.license-dialog.settings-dialog {
+  inline-size: min(900px, calc(100vw - 24px));
+}
+
+.license-card {
+  inline-size: 100%;
+  box-sizing: border-box;
+  max-block-size: calc(100dvh - 24px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.license-card .settings-section {
+  min-block-size: 0;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+
+.license-filter-field {
+  margin-block-end: 8px;
+}
+
+.license-pre {
+  flex: 1 1 auto;
+  min-block-size: 240px;
+  max-block-size: calc(100dvh - 200px);
+  overflow: auto;
+  margin: 0;
+  padding: 10px 12px;
+  color: var(--ink);
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.migration-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px;
+  margin-block-end: 8px;
+}
+
+.migration-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-block: 2px 10px;
+  color: var(--ink-soft);
+  font-size: var(--text-sm);
+}
+
+.migration-bundle-field {
+  margin-block-end: 10px;
+}
+
+.migration-actions {
+  margin-block-end: 8px;
+}
+
+@media (max-width: 760px) {
+  .migration-form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 @media (max-width: 760px) {
   .task-source-filter {
     inline-size: 100%;

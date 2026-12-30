@@ -137,6 +137,9 @@ async function mockTauri(
     dialogQueue?: string[]
     verifyReport?: Record<string, unknown>
     auditRuns?: Array<Record<string, unknown>>
+    licensesText?: string
+    migrationJobs?: Array<Record<string, unknown>>
+    importedItems?: Array<Record<string, unknown>>
   } = {},
 ) {
   await page.addInitScript((runtime) => {
@@ -235,6 +238,8 @@ async function mockTauri(
     }))
     const timelineTrash: MockTrashEntry[] = (runtime.timelineTrash ?? []).map((entry) => ({ ...entry }))
     const dialogQueue: string[] = [...(runtime.dialogQueue ?? [])]
+    const migrationJobsState: Array<Record<string, unknown>> = (runtime.migrationJobs ?? []).map((entry) => ({ ...entry }))
+    const importedMockItems = (runtime.importedItems ?? []).map((item) => ({ ...item }))
     const buildSyncPlan = (profileId: number, forceMassDelete: boolean) => {      const spec = syncPlanSpecs[profileId] ?? { entries: [] }
       const entries = syncEntries(profileId)
       const counts = { upload: 0, download: 0, delete_remote: 0, delete_local: 0, conflict: 0, skip: 0 }
@@ -562,6 +567,51 @@ async function mockTauri(
             return { files: [{}, {}, {}], directories: [{}, {}] }
           case 'remote_restore_start':
             return { job: { id: 'restore-job-1', kind: 'restore', state: 'queued' } }
+          case 'third_party_notices':
+            return typeof runtime.licensesText === 'string'
+              ? runtime.licensesText
+              : 'Default Notices\n\nMIT block for alpha\n\nOpenSSL Apache block'
+          case 'imported_list':
+            return importedMockItems.map((item) => ({ ...item }))
+          case 'imported_relink':
+            return { status: 'relinked' }
+          case 'migration_plan': {
+            const job = {
+              id: 7,
+              source_account_id: String(args?.sourceAccount ?? ''),
+              target_account_id: String(args?.targetAccount ?? ''),
+              path: args?.serverCopyAvailable ? 'server_side_copy' : 'download_reupload',
+              status: 'planned',
+              bundle_path: args?.bundle ?? null,
+            }
+            migrationJobsState.splice(0, migrationJobsState.length, {
+              job,
+              summary: { job_id: 7, total_items: 2, pending_items: 2, failed_items: 0, verified_items: 0, uploaded_items: 0, skipped_items: 0 },
+              items: [],
+            })
+            return { status: 'planned', path: job.path, job }
+          }
+          case 'migration_jobs':
+            return migrationJobsState.map((entry) => ({ job: entry.job, summary: entry.summary }))
+          case 'migration_status': {
+            const entry = migrationJobsState.find((item) => (item.job as { id: number })?.id === Number(args?.jobId)) as { job?: unknown; summary?: unknown; items?: unknown[] } | undefined
+            return {
+              job: entry?.job ?? null,
+              summary: entry?.summary ?? {},
+              items: entry?.items && entry.items.length > 0 ? entry.items : [
+                { source_path: '/Docs/a.txt', target_path: '/Docs/a.txt', status: 'verified', size: 10, target_message_id: 88, target_version: 1 },
+              ],
+            }
+          }
+          case 'migration_run_start':
+            return { job: { id: 'mig-queued-1', title: 'bundle-dir', kind: 'migration', state: 'queued' } }
+          case 'migration_bundle_export':
+            return {
+              backup: { directory: String(args?.destination ?? ''), files: 4, bytes: 8192 },
+              manifest: `${String(args?.destination ?? '')}\\migration.json`,
+              source_account_id: String(args?.sourceAccount ?? ''),
+              target_account_id: String(args?.targetAccount ?? ''),
+            }
           case 'global_search': {
             const rawQuery = String(args?.query ?? '').trim()
             const query = rawQuery.toLowerCase()
@@ -621,8 +671,8 @@ async function mockTauri(
             return { removed }
           }
           case 'sync_plan': {
-            const profileId = Number(args?.profile_id)
-            return buildSyncPlan(profileId, Boolean(args?.force_mass_delete))
+            const profileId = Number(args?.profileId)
+            return buildSyncPlan(profileId, Boolean(args?.forceMassDelete))
           }
           case 'sync_run_start':
             return { job: { id: 'sync-job-1', kind: 'sync', title: 'sync', state: 'queued' } }
@@ -660,7 +710,7 @@ async function mockTauri(
             }
           }
           case 'sync_conflict_resolve': {
-            const key = `${Number(args?.profile_id)}:${String(args?.relative_path ?? '').toLowerCase()}`
+            const key = `${Number(args?.profileId)}:${String(args?.relativePath ?? '').toLowerCase()}`
             const resolution = args?.resolution
             if (resolution === 'keep_local' || resolution === 'keep_remote') syncResolutions[key] = resolution
             else delete syncResolutions[key]
@@ -741,6 +791,9 @@ async function mockTauri(
     dialogQueue: options.dialogQueue ?? [],
     verifyReport: options.verifyReport,
     auditRuns: options.auditRuns ?? [],
+    licensesText: options.licensesText,
+    migrationJobs: options.migrationJobs ?? [],
+    importedItems: options.importedItems ?? [],
   })
 }
 
@@ -1309,7 +1362,7 @@ test('sync center previews a plan before execution and enqueues confirmed runs',
   await expect.poll(async () => page.evaluate(() => window.__testState.calls
     .filter((call: { cmd: string }) => call.cmd === 'sync_run_start')
     .map((call: { args: Record<string, unknown> }) => call.args))).toEqual([
-    expect.objectContaining({ profile_id: 1, force_mass_delete: false }),
+    expect.objectContaining({ profileId: 1, forceMassDelete: false }),
   ])
   await expect(preview).toBeHidden()
 })
@@ -1353,7 +1406,7 @@ test('sync center requires second acknowledgement for bulk deletes and confirmat
   await expect.poll(async () => page.evaluate(() => window.__testState.calls
     .filter((call: { cmd: string }) => call.cmd === 'sync_run_start')
     .map((call: { args: Record<string, unknown> }) => call.args))).toEqual([
-    expect.objectContaining({ profile_id: 1, force_mass_delete: true }),
+    expect.objectContaining({ profileId: 1, forceMassDelete: true }),
   ])
 
   await page.locator('[data-sync-preview="2"]').click()
@@ -1370,8 +1423,8 @@ test('sync center requires second acknowledgement for bulk deletes and confirmat
     .map((call: { args: Record<string, unknown> }) => call.args))).toHaveLength(2)
   const argsList = await page.evaluate(() => window.__testState.calls
     .filter((call: { cmd: string }) => call.cmd === 'sync_run_start')
-    .map((call: { args: { profile_id?: number; force_mass_delete?: boolean } }) => call.args))
-  expect(argsList[1]).toMatchObject({ profile_id: 2, force_mass_delete: false })
+    .map((call: { args: { profileId?: number; forceMassDelete?: boolean } }) => call.args))
+  expect(argsList[1]).toMatchObject({ profileId: 2, forceMassDelete: false })
 })
 
 test('sync center renders an empty plan when the profile is converged', async ({ page }) => {
@@ -1420,7 +1473,7 @@ test('conflict center shows both versions, saves conflict resolution and lists k
   await expect.poll(async () => page.evaluate(() => window.__testState.calls
     .filter((call: { cmd: string }) => call.cmd === 'sync_conflict_resolve')
     .map((call: { args: Record<string, unknown> }) => call.args))).toEqual([
-    expect.objectContaining({ profile_id: 3, relative_path: 'docs/report.txt', resolution: 'keep_local' }),
+    expect.objectContaining({ profileId: 3, relativePath: 'docs/report.txt', resolution: 'keep_local' }),
   ])
   await expect(page.locator('.sync-conflict-item[data-conflict-path="docs/report.txt"] [data-sync-resolve-resolution="keep_local"]')).toHaveAttribute('aria-pressed', 'true')
 
@@ -1667,4 +1720,120 @@ test('recovery center inspects and queues recovery package restores', async ({ p
     expect.objectContaining({ package: 'C:\\pkg.json', destination: 'C:\\restore-out' }),
   ])
   await expect(report).toContainText('已加入队列')
+})
+
+test('third-party license notices open from settings and filter cached full text', async ({ page }) => {
+  await mockTauri(page, {
+    licensesText: 'Tele-Drive Third-Party Notices\n\nPackage alpha-alpha: MIT License copyright Alpha\n\nLibrary zeta-zeta: OpenSSL Apache License copyright Zeta',
+  })
+  await page.goto('/')
+  await page.locator('a[href="#settings"]').click()
+  await page.locator('#settings-dialog [data-settings-action="licenses-open"]').click()
+  const dialog = page.locator('#licenses-dialog')
+  await expect(dialog).toBeVisible()
+  const pre = dialog.locator('[data-license-content]')
+  await expect(pre).toContainText('alpha-alpha')
+  await expect(pre).toContainText('zeta-zeta')
+  await dialog.locator('[data-license-filter]').fill('OpenSSL')
+  await expect(pre).toContainText('zeta-zeta')
+  await expect(pre).not.toContainText('alpha-alpha')
+  const noticeCalls = await page.evaluate(() => window.__testState.calls.filter((call: { cmd: string }) => call.cmd === 'third_party_notices').length)
+  expect(noticeCalls).toBe(1)
+})
+
+test('account migration plans with camelCase IPC keys and runs unencrypted bundle with red confirmation', async ({ page }) => {
+  await mockTauri(page, {})
+  await page.goto('/')
+  await page.locator('a[data-main-nav="recovery"]').click()
+  const card = page.locator('[data-migration-card]')
+  await expect(card).toBeVisible()
+  await card.locator('[data-migration-source]').fill('111')
+  await card.locator('[data-migration-target]').fill('222')
+  await card.locator('[data-migration-bundle]').fill('D:\\bundle-dir')
+  await card.locator('[data-migration-btn="plan-run"]').click()
+
+  await expect.poll(async () => page.evaluate(() => window.__testState.calls
+    .filter((call: { cmd: string }) => call.cmd === 'migration_plan')
+    .map((call: { args: Record<string, unknown> }) => call.args))).toEqual([
+    expect.objectContaining({ sourceAccount: '111', targetAccount: '222', bundle: 'D:\\bundle-dir', serverCopyAvailable: false }),
+  ])
+  const risk = page.locator('#risk-dialog')
+  await expect(risk).toBeVisible()
+  await expect(risk).toHaveClass(/risk-red/)
+  await risk.locator('[data-risk-ack]').check()
+  await risk.locator('[data-risk-confirm]').click()
+  await expect.poll(async () => page.evaluate(() => window.__testState.calls
+    .filter((call: { cmd: string }) => call.cmd === 'migration_run_start')
+    .map((call: { args: Record<string, unknown> }) => call.args))).toEqual([
+    expect.objectContaining({ bundlePath: 'D:\\bundle-dir', partSize: 8388608 }),
+  ])
+  await expect(page.locator('[data-migration-report]')).toContainText('已入队')
+})
+
+test('account migration export produces bundle and history shows item details', async ({ page }) => {
+  await mockTauri(page, {
+    dialogQueue: ['D:\\new-export-bundle'],
+    migrationJobs: [{
+      job: { id: 4, source_account_id: '111', target_account_id: '222', path: 'download_reupload', status: 'partial', bundle_path: 'D:\\old-bundle' },
+      summary: { job_id: 4, total_items: 3, pending_items: 1, failed_items: 1, verified_items: 1, uploaded_items: 0, skipped_items: 0 },
+    }],
+  })
+  await page.goto('/')
+  await page.locator('a[data-main-nav="recovery"]').click()
+  await expect(page.locator('.migration-job-row[data-migration-job-id="4"]')).toBeVisible()
+  await page.locator('.migration-job-row[data-migration-job-id="4"] [data-migration-detail]').click()
+  await expect(page.locator('[data-migration-detail-list]')).toContainText('/Docs/a.txt')
+  await expect(page.locator('[data-migration-detail-list]')).toContainText('已验证')
+
+  const card = page.locator('[data-migration-card]')
+  await card.locator('[data-migration-source]').fill('111')
+  await card.locator('[data-migration-target]').fill('222')
+  await card.locator('[data-migration-btn="export-bundle"]').click()
+  const risk = page.locator('#risk-dialog')
+  await expect(risk).toBeVisible()
+  await risk.locator('[data-risk-confirm]').click()
+  await expect.poll(async () => page.evaluate(() => window.__testState.calls
+    .filter((call: { cmd: string }) => call.cmd === 'migration_bundle_export')
+    .map((call: { args: Record<string, unknown> }) => call.args))).toEqual([
+    expect.objectContaining({ destination: 'D:\\new-export-bundle', sourceAccount: '111', targetAccount: '222' }),
+  ])
+  await expect(card.locator('[data-migration-bundle]')).toHaveValue('D:\\new-export-bundle')
+})
+
+test('imported reference relink sends camelCase IPC argument keys', async ({ page }) => {
+  await mockTauri(page, {
+    importedItems: [{
+      id: 12,
+      source_kind: 'group',
+      source_title: 'Group',
+      chat_id: -100111,
+      message_id: 10,
+      file_id: 500,
+      original_name: 'old.pdf',
+      mapped_path: '/Imported/old.pdf',
+      size: 100,
+      source_date: 1700000000,
+      status: 'missing',
+      last_error: null,
+      imported_at: 1700000000,
+      checked_at: 1700000000,
+      content_sha256: null,
+      downloaded_at: null,
+    }],
+  })
+  await page.goto('/')
+  await page.locator('a[href="#settings"]').click()
+  await page.locator('#settings-dialog [data-settings-action="imported-open"]').click()
+  await expect(page.locator('#imported-dialog')).toBeVisible()
+  await page.locator('[data-import-relink="12"]').click()
+  await expect(page.locator('#import-relink-dialog')).toBeVisible()
+  await page.locator('#relink-chat').fill('-100999')
+  await page.locator('#relink-message').fill('321')
+  await page.locator('#relink-file').fill('777')
+  await page.locator('[data-relink-save]').click()
+  await expect.poll(async () => page.evaluate(() => window.__testState.calls
+    .filter((call: { cmd: string }) => call.cmd === 'imported_relink')
+    .map((call: { args: Record<string, unknown> }) => call.args))).toEqual([
+    expect.objectContaining({ id: 12, chatId: -100999, messageId: 321, fileId: 777 }),
+  ])
 })

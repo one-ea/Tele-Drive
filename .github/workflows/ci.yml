@@ -47,6 +47,8 @@ jobs:
         run: cargo test --workspace
       - name: Check third-party license notices are up to date
         run: python scripts/generate-third-party-notices.py --check
+      - name: Check desktop IPC argument names
+        run: python scripts/check-ipc-args.py
       - name: Lint Rust workspace
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Build frontend
