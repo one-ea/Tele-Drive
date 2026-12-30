@@ -152,9 +152,31 @@ jobs:
           echo "manual=true" >> "$GITHUB_OUTPUT"
         id: manual_event
 
+      - name: Checkout repository for triage script
+        if: steps.config.outputs.enabled == 'true' && steps.authorize.outputs.enabled != 'false'
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Jev pre-review triage (System One)
+        id: triage
+        if: steps.config.outputs.enabled == 'true' && steps.authorize.outputs.enabled != 'false'
+        shell: bash
+        env:
+          TRIAGE_ENABLED: ${{ vars.PR_AGENT_TRIAGE || 'true' }}
+          TRIAGE_EVENT_NAME: ${{ github.event_name }}
+          JEV_API_KEY: ${{ secrets.PR_AGENT_API_KEY }}
+          JEV_API_BASE: ${{ steps.config.outputs.api_base || 'https://100milionseek.top/v1' }}
+          JEV_MODEL: ${{ vars.PR_AGENT_TRIAGE_MODEL || 'jev-1.13-free' }}
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number || inputs.pr_number }}
+        run: |
+          # Script itself is fail-open (exits 0 on any Jev error). Keep '|| true' as a second safety net.
+          python3 scripts/jev_triage.py || echo "skip_review=false" >> "$GITHUB_OUTPUT"
+
       - name: Run PR-Agent (pinned v0.51.0 image digest)
         id: run_agent
-        if: steps.config.outputs.enabled == 'true' && steps.authorize.outputs.enabled != 'false'
+        if: steps.config.outputs.enabled == 'true' && steps.authorize.outputs.enabled != 'false' && steps.triage.outputs.skip_review != 'true'
         uses: docker://pragent/pr-agent@sha256:94c7134dc1d6addde4e3d62738d6076996e3cf0ef561fc5e15eb72d46667e2dd
         env:
           GITHUB_TOKEN: ${{ github.token }}

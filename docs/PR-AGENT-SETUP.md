@@ -8,16 +8,31 @@ Tele-Drive 使用开源 [PR-Agent](https://github.com/The-PR-Agent/pr-agent)（M
 
 ---
 
-## 1. 当前已生效配置（100MilionSeek 免费模型）
+## 1. 当前已生效配置（100MilionSeek 官方免费模型 + Jev 前置分诊）
 
-Tele-Drive 当前已配置并实测通过使用 **100MilionSeek 免费 DeepSeek 渠道**：
-- Secret `PR_AGENT_API_KEY`：100MilionSeek 网关 API Key（已通过 `gh secret set` 加密存入 GitHub Secrets）。
-- Variable `PR_AGENT_API_BASE` = `https://cpa.roxilodz.eu.org/v1`
-- Variable `PR_AGENT_MODEL` = `openai/DeepSeek-V4.1-Flash-Free`
+Tele-Drive 当前已配置使用 **100MilionSeek 官方 API**（注意官方域名模型 ID 为全小写，与第三方镜像站不同）：
+- Secret `PR_AGENT_API_KEY`：100MilionSeek 官方 API Key（`hms-` 前缀，已通过 `gh secret set` 加密存入 GitHub Secrets）。
+- Variable `PR_AGENT_API_BASE` = `https://100milionseek.top/v1`
+- Variable `PR_AGENT_MODEL` = `openai/deepseek-v4.1-flash-free`
 - Variable `PR_AGENT_CUSTOM_MAX_TOKENS` = `128000`
 - Variable `PR_AGENT_MAX_OUTPUT_TOKENS` = `16384`（为推理模型的思考链预留足够输出 Token，避免 YAML 被截断）
+- Variable `PR_AGENT_TRIAGE` = `true`（启用 Jev 决策模型前置分诊）
+- Variable `PR_AGENT_TRIAGE_MODEL`（可选，默认 `jev-1.13-free`）：Jev 决策模型 ID。
 
-2026-12-30 端到端实测结果（测试 PR #1，已关闭未合并）：
+### Jev 前置分诊（`jev-1.13-free`）如何工作
+
+在每次自动 PR 审查（`opened` / `reopened` / `ready_for_review`）之前，workflow 会先运行 `scripts/jev_triage.py`，调用 Jev 专属端点 `POST <PR_AGENT_API_BASE>/systemone`（`{model, state, questions}` 协议）：
+
+- Jev 是 TypeSafe 的 **System One 裁判模型**，只返回结构化判断（`choice` 选项、`noul` 概率、`score` 评分），不生成自由文本。本配置一次调用同时问 4 个问题：变更类型（纯文档 / 纯锁文件 / 代码 / CI 配置）、回归风险等级（低 / 中 / 高）、需要深度审查的概率、建议审查重点方向。
+- **低风险纯文档 / 纯锁文件自动跳过**：仅当代码逻辑确认 `change_type ∈ {docs_only, deps_lock_only}` 且 `risk_level == low` 且深度审查概率 `< 0.35` 时，跳过昂贵的 DeepSeek 全量审查，并在 PR 下留一条简短的 Jev 分诊说明评论（附带如何手动触发审查）。这样纯改文档的 PR 零聊天模型 Token 消耗。
+- **高风险代码定向提示**：对于需要审查的 PR，脚本会把 `.pr_agent.toml` 里原有的项目审查规则**原样保留**，并在其后追加一段由固定模板生成的 Jev 审查重点提示（例如重点检查同步覆盖与回收站保护、IPC camelCase 参数、凭据泄露等），通过宿主环境变量 `DYNACONF_PR_REVIEWER__EXTRA_INSTRUCTIONS` 传给 PR-Agent。
+- **绝不阻塞、永不漏审兜底**：
+  - **手动命令（评论 `/review` 等）和手动触发 workflow（`workflow_dispatch`）永远不经过跳过逻辑**，必定执行审查；
+  - Jev 调用超时、网络故障、返回非预期格式时，脚本**自动 fail-open（`skip_review=false`）**回退到正常的 PR-Agent 审查，不会给 PR 留红叉；
+  - 所有跳过阈值判断都在 Python 代码里确定执行，Jev 只输出固定选项与概率，不存在提示词注入风险。
+- 想关闭分诊：把 Variable `PR_AGENT_TRIAGE` 设为 `false` 即可，PR-Agent 行为立即恢复为每个非 Draft PR 都全量审查。
+
+早期在镜像渠道上的实测记录（2026-12-30，测试 PR #1，已关闭未合并）：
 - 自动生成了中文 PR 描述（含变更摘要与 Mermaid 结构图）；
 - 审查耗时约 12 秒，消耗约 4,509 tokens（输入 3,359 / 输出 1,150）；
 - 精准识别了测试文件里故意植入的全部 4 个问题（硬编码密钥、日志泄露密钥、`fetch` 未检查 `response.ok`、嵌套字段未校验），发布为 4 条中文行内评论并附可直接提交的修复代码块；
@@ -49,6 +64,8 @@ Tele-Drive 当前已配置并实测通过使用 **100MilionSeek 免费 DeepSeek 
 | `PR_AGENT_API_BASE` | OpenAI 兼容接口根地址（通常以 `/v1` 结尾，不要带 `/chat/completions`） | `https://api.deepseek.com/v1`、`https://api.moonshot.cn/v1`、`https://openrouter.ai/api/v1` |
 | `PR_AGENT_CUSTOM_MAX_TOKENS` | 模型上下文最大输入 Token 数（非内置模型建议显式设置） | `64000` 或 `128000` |
 | `PR_AGENT_AUTO_DESCRIBE` | 开 PR 时是否自动生成 PR 描述（`true`/`false`，默认 `true`） | `true` |
+| `PR_AGENT_TRIAGE` | 是否启用 Jev 前置分诊（`true`/`false`，默认 `true`；模型端点无 `/systemone` 时也会自动回退） | `true` |
+| `PR_AGENT_TRIAGE_MODEL` | 前置分诊使用的 Jev 模型 ID（需与 `PR_AGENT_API_BASE` 网关支持的名称一致） | `jev-1.13-free` |
 
 #### 常见 Provider 一键参考
 
@@ -102,9 +119,10 @@ Tele-Drive 当前已配置并实测通过使用 **100MilionSeek 免费 DeepSeek 
 
 PR-Agent 自托管没有任何机器码或仓库绑定限制。要把同一套审查能力复制到你账号下的任何其他仓库：
 
-1. 把这三个文件复制到目标仓库根目录（GitHub Actions 只需 workflow 文件，`.pr_agent.toml` 可按项目改规则）：
+1. 把这几个文件复制到目标仓库根目录（`.pr_agent.toml` 可按项目改规则；若目标仓库不需要 Jev 前置分诊，可不复制 `scripts/jev_triage.py` 并在 Variables 里设 `PR_AGENT_TRIAGE=false`）：
    - `.github/workflows/pr_agent.yml`
    - `.pr_agent.toml`
+   - `scripts/jev_triage.py`
 2. 在目标仓库（或者 GitHub 组织级别 `Settings → Secrets and variables → Actions`，用 Organization Secrets 一次性共享给多个仓库）设置同样的 Secret 和 Variables。
 3. 如果用的是组织（Organization）Secrets，设成 `All repositories` 或勾选需要的仓库即可一键共享，完全不受数量限制。
 
