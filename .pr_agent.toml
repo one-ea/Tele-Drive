@@ -1,6 +1,7 @@
 # Tele-Drive repository-level review policy for PR-Agent.
-# Sensitive settings (model provider, API base, API keys, system instructions)
+# Sensitive settings (model provider, API base, API keys, reasoning effort)
 # are set ONLY in the GitHub Actions workflow so PR branches cannot override them.
+# Keep path rules and checklists aligned with scripts/jev_triage.py and docs/PR-AGENT-SETUP.md.
 
 [pr_reviewer]
 inline_key_issues = true
@@ -8,19 +9,37 @@ committable_code_suggestions = false
 require_security_review = true
 require_tests_review = true
 require_estimate_effort_to_review = true
+require_risk_assessment = true
+require_merge_recommendation = true
+require_priority_files = true
 num_max_findings = 6
 min_finding_confidence = 3
 enable_review_labels_security = true
 enable_review_labels_effort = true
 publish_output_no_suggestions = true
+extra_risky_shapes = [
+  'keep_local|keep_remote|keep_both',
+  'sync[_ -]?trash',
+  'PRAGMA\s+user_version',
+  '#\[tauri::command',
+  'repository\.lock',
+  'api_hash|api_id|private_key|passphrase|seed_phrase',
+  'remove_file|remove_dir_all',
+  'unsafe\s*\{',
+]
 extra_instructions = """
-Project-specific context (Tele-Drive: Windows Telegram supergroup drive, Rust core/CLI + Tauri 2 + TypeScript):
-- IPC contract: Tauri 2 bare #[tauri::command] expects camelCase argument keys in JS invoke() (e.g. Rust profile_id -> profileId, force_mass_delete -> forceMassDelete). Flag snake_case keys in src/main.ts invoke() object literals as high-severity bugs.
-- Sync safety: sync never silently overwrites diverged content; conflict choices (keep_local / keep_remote / keep_both) must respect sync-trash local preservation and clear stored choices only after success. Deletions require explicit confirmation and bulk-deletion gating.
-- Distribution policy: Windows Beta packages are distributed UNSIGNED (NotSigned Authenticode) by explicit decision. Do NOT request code-signing certificates, SmartScreen bypasses or SignPath restoration. Do flag any secret, private key or passphrase written to disk or logs.
-- Locking & concurrency: Engine::open holds an exclusive repository.lock. Flag new long-running loops holding Engine (and thus the repository lock) across sleeps/awaits or UI calls.
-- Persistence & migrations: SQLite migrations use PRAGMA user_version (current schema v18). Flag schema changes without a versioned idempotent migration or updated version allowlist in crates/core/src/lib.rs.
-- UI & i18n: user-facing strings must exist in both zh and en in src/i18n.ts (Record<Key,string>). Respect Windows Classic tokens and avoid <tbody>/.file-name collisions in non-files main panels.
+Project-specific context (Tele-Drive: Windows Telegram supergroup cloud drive, Rust core/CLI + Tauri 2 + TypeScript):
+- IPC contract: Tauri 2 bare #[tauri::command] expects camelCase argument keys in JS invoke() (e.g. Rust profile_id -> profileId, force_mass_delete -> forceMassDelete). Flag snake_case keys in src/main.ts invoke() object literals as high-severity bugs. scripts/check-ipc-args.py must stay green; dynamic/spread invoke() calls need UI tests.
+- Sync & data safety: two-way sync never silently overwrites diverged content; conflict choices (keep_local / keep_remote / keep_both) preserve local bytes in sync trash and clear stored resolutions only after success. Deletions require explicit confirmation and bulk-deletion gating. Recovery/restore/migration bundles must verify integrity and target identity first and never partially overwrite existing data. Mirror/backup delete behavior must match its safety gate.
+- Encryption & credentials: Telegram api_id/api_hash/phone/code/password, TDLib session material, local/staging encryption keys, passphrases, release signing private keys and API tokens must never be hardcoded, logged, or written to disk in plaintext. Validate untrusted paths/archives against traversal/symlink tricks; update/release URLs require HTTPS.
+- Distribution policy: Windows Beta packages are distributed UNSIGNED (NotSigned Authenticode) by explicit decision. Do NOT request code-signing certificates, SmartScreen bypasses or SignPath restoration. Release integrity relies on Ed25519 signed manifests with artifact size/SHA-256 checks. Do flag any secret, private key or passphrase written to disk or logs.
+- Locking & concurrency: Engine::open holds an exclusive repository.lock. Flag new long-running loops holding Engine (and thus the repository lock) across sleeps/awaits, network or UI calls. Schedulers/watchers must honor cancellation and backoff.
+- Persistence & migrations: SQLite migrations use PRAGMA user_version with a strict allowlist in crates/core/src/lib.rs. Flag schema changes without a versioned idempotent migration, updated allowlist arm, and migration tests covering fresh database plus upgrade from supported prior versions.
+- Telegram & network: respect Telegram/TDLib rate limits and retry-after with backoff; resumable multipart/range uploads/downloads must verify chunk offsets/lengths and final SHA-256; clean temp files on failure/cancel and surface actionable errors.
+- Mounted drive policy: WinFsp mounted-drive writes are local staging only; uploads, sync and maintenance pause while mounted; unmount before uploading staged files.
+- UI & i18n: user-facing strings must exist in both zh and en in src/i18n.ts (Record<Key,string>). Respect Windows Classic tokens, avoid unsafe innerHTML with untrusted filenames/metadata, and avoid <tbody>/.file-name collisions in non-files main panels.
+- Tests & CI: new or changed behavior needs Rust tests (and Playwright/TS tests for UI/IPC). Never weaken or delete tests to make changes pass. CI gates: cargo fmt/test/clippy, scripts/check-ipc-args.py, third-party notices check, npm build and UI tests.
+- Never request code signing or Authenticode certificates anywhere. Never suggest introducing unwrap/expect on untrusted input in non-test code.
 """
 
 [pr_description]
@@ -31,7 +50,7 @@ add_original_user_description = true
 
 [pr_code_suggestions]
 extra_instructions = """
-Only suggest concrete, verifiable improvements. Do not suggest adding code signing or Authenticode certificates. Keep TypeScript and Rust style consistent with existing code. Never suggest introducing unwrap/expect on untrusted input in non-test code.
+Only suggest concrete, verifiable improvements. Do not suggest adding code signing or Authenticode certificates. Keep TypeScript and Rust style consistent with existing code. Never suggest introducing unwrap/expect on untrusted input in non-test code. Do not weaken tests or safety gates.
 """
 
 [ignore]

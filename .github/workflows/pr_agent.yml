@@ -62,6 +62,7 @@ jobs:
           PR_AGENT_API_BASE: ${{ vars.PR_AGENT_API_BASE }}
           PR_AGENT_CUSTOM_MAX_TOKENS: ${{ vars.PR_AGENT_CUSTOM_MAX_TOKENS }}
           PR_AGENT_AUTO_DESCRIBE: ${{ vars.PR_AGENT_AUTO_DESCRIBE }}
+          PR_AGENT_REASONING_EFFORT: ${{ vars.PR_AGENT_REASONING_EFFORT }}
         run: |
           set -euo pipefail
 
@@ -92,6 +93,18 @@ jobs:
             exit 0
           fi
 
+          # OpenCode-style variant suffix support: "provider/model#max" means the
+          # API model is "provider/model" with reasoning_effort=max (PR-Agent/LiteLLM
+          # rejects "#max" as part of the model ID).
+          reasoning_effort="${PR_AGENT_REASONING_EFFORT:-max}"
+          if [[ "$model" == *#* ]]; then
+            suffix="${model##*#}"
+            model="${model%#*}"
+            case "$suffix" in
+              low|medium|high|xhigh|max|minimal|none) reasoning_effort="$suffix" ;;
+            esac
+          fi
+
           max_tokens="${PR_AGENT_CUSTOM_MAX_TOKENS:-128000}"
           if [[ ! "$max_tokens" =~ ^[0-9]+$ || "$max_tokens" -lt 4096 ]]; then
             max_tokens="128000"
@@ -102,6 +115,7 @@ jobs:
             echo "model=$model"
             echo "api_base=$api_base"
             echo "max_tokens=$max_tokens"
+            echo "reasoning_effort=$reasoning_effort"
             echo "auto_describe=${PR_AGENT_AUTO_DESCRIBE:-true}"
           } >> "$GITHUB_OUTPUT"
 
@@ -152,13 +166,13 @@ jobs:
           echo "manual=true" >> "$GITHUB_OUTPUT"
         id: manual_event
 
-      - name: Checkout repository for triage script
+      - name: Checkout repository for triage and review scripts
         if: steps.config.outputs.enabled == 'true' && steps.authorize.outputs.enabled != 'false'
         uses: actions/checkout@v5
         with:
           persist-credentials: false
 
-      - name: Jev pre-review triage (System One)
+      - name: Jev pre-review triage and review routing (System One)
         id: triage
         if: steps.config.outputs.enabled == 'true' && steps.authorize.outputs.enabled != 'false'
         shell: bash
@@ -171,8 +185,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number || inputs.pr_number }}
         run: |
-          # Script itself is fail-open (exits 0 on any Jev error). Keep '|| true' as a second safety net.
-          python3 scripts/jev_triage.py || echo "skip_review=false" >> "$GITHUB_OUTPUT"
+          # Script itself is fail-open (exits 0 on any Jev error). Keep fallback output as a second safety net.
+          python3 scripts/jev_triage.py || {
+            echo "skip_review=false" >> "$GITHUB_OUTPUT"
+            echo "triage_ran=false" >> "$GITHUB_OUTPUT"
+            echo "review_tier=standard" >> "$GITHUB_OUTPUT"
+          }
 
       - name: Run PR-Agent (pinned v0.51.0 image digest)
         id: run_agent
@@ -192,11 +210,17 @@ jobs:
           DYNACONF_CONFIG__FALLBACK_MODELS: '[]'
           DYNACONF_CONFIG__CUSTOM_MODEL_MAX_TOKENS: ${{ steps.config.outputs.max_tokens }}
           DYNACONF_CONFIG__MAX_MODEL_TOKENS: ${{ steps.config.outputs.max_tokens }}
-          DYNACONF_CONFIG__MAX_OUTPUT_TOKENS: ${{ vars.PR_AGENT_MAX_OUTPUT_TOKENS || '16384' }}
+          DYNACONF_CONFIG__MAX_OUTPUT_TOKENS: ${{ vars.PR_AGENT_MAX_OUTPUT_TOKENS || '32768' }}
+          # DeepSeek v4.1 Flash Free "#max" variant => reasoning_effort=max on OpenAI-compatible requests.
+          DYNACONF_CONFIG__REASONING_EFFORT: ${{ steps.config.outputs.reasoning_effort }}
+          DYNACONF_CONFIG__ADDITIONAL_REASONING_EFFORT_MODELS: ${{ vars.PR_AGENT_ADDITIONAL_REASONING_MODELS || '["deepseek-v4.1-flash-free"]' }}
           DYNACONF_CONFIG__RESPONSE_LANGUAGE: 'zh-CN'
           DYNACONF_CONFIG__OUTPUT_RUN_DETAILS: 'true'
           DYNACONF_CONFIG__LOG_LEVEL: 'INFO'
           DYNACONF_CONFIG__PROPAGATE_COMMAND_ERRORS: 'false'
+          # Tier-specific review depth (Jev routing outputs); project policy comes from .pr_agent.toml.
+          DYNACONF_PR_REVIEWER__NUM_MAX_FINDINGS: ${{ steps.triage.outputs.review_tier == 'deep' && '10' || '6' }}
+          DYNACONF_PR_REVIEWER__MIN_FINDING_CONFIDENCE: ${{ steps.triage.outputs.review_tier == 'deep' && '2' || '3' }}
           # GitHub Action behavior: auto describe + review on PR events; no auto push triggers.
           # Runner also reads GITHUB_ACTION_CONFIG.* directly via os.getenv.
           # Note: in PR-Agent 0.51+ /improve is an alias for /review, so auto_improve stays off to avoid a duplicate review.
