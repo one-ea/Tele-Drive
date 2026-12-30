@@ -629,6 +629,313 @@ fn desktop_sync_real_flow() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// Live regression for M3 conflict resolution choices and M5 version history:
+/// keep-local, keep-remote (local copy moved to sync-trash) and keep-both,
+/// persisted choices cleared after execution, conflict history events, empty
+/// converged plan and downloading a specific older remote version (v1).
+#[test]
+#[ignore = "Requires a real Telegram session, proxy and TELE_DRIVE_TEST_* variables"]
+fn desktop_m3_m5_conflict_and_history_real_flow() -> Result<(), Box<dyn Error>> {
+    use tele_drive_core::{SyncConflictResolution, SyncMode, SyncProfileInput};
+
+    let library = PathBuf::from(std::env::var("TELE_DRIVE_TEST_TDLIB")?);
+    let root = PathBuf::from(std::env::var("TELE_DRIVE_TEST_ROOT")?);
+    let credentials = test_credentials()?;
+    let locale = Locale::ZhCn;
+    let space: Value = serde_json::from_slice(&fs::read(root.join("telegram/space.json"))?)?;
+    let directory = space["directories"]
+        .as_object()
+        .and_then(|directories| {
+            directories
+                .values()
+                .find(|mapping| mapping["status"] == "ready")
+                .and_then(|mapping| mapping["name"].as_str())
+                .map(str::to_string)
+        })
+        .ok_or("missing ready directory topic")?;
+
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_millis();
+    let rel_dir = format!("SyncM3M5_{stamp}");
+    let dest_root = format!("/{directory}/{rel_dir}");
+    let source_directory = tempfile::tempdir()?;
+    let source = source_directory.path().to_path_buf();
+
+    let names = ["keep-local.txt", "keep-remote.txt", "keep-both.txt"];
+    let mut v1_bytes = std::collections::BTreeMap::new();
+    for name in names {
+        let bytes = format!("initial-v1-{name}-{stamp}").into_bytes();
+        fs::write(source.join(name), &bytes)?;
+        v1_bytes.insert(name, bytes);
+    }
+
+    // Initial upload via Backup mode.
+    let profile_id = {
+        let mut engine = tele_drive_core::Engine::open(&root)?;
+        engine
+            .save_sync_profile(
+                None,
+                &SyncProfileInput {
+                    name: format!("m3-m5-online-{stamp}"),
+                    local_root: source.to_string_lossy().into_owned(),
+                    destination_root: dest_root.clone(),
+                    mode: SyncMode::Backup,
+                    allow_delete: false,
+                    allow_mass_delete: false,
+                    interval_seconds: None,
+                    schedule_time: None,
+                    schedule_cron: None,
+                    include_patterns: Vec::new(),
+                    exclude_patterns: Vec::new(),
+                    enabled: false,
+                },
+            )?
+            .id
+    };
+    let initial_report = desktop::run_sync(
+        &library,
+        &root,
+        &credentials,
+        profile_id,
+        false,
+        8 * 1024 * 1024,
+        None,
+        locale,
+        None,
+        Some(Arc::new(AtomicBool::new(false))),
+    )?;
+    assert_eq!(initial_report["status"], "completed");
+    for name in names {
+        let initial_sha = sha256_file(&source.join(name))?;
+        {
+            let mut engine = tele_drive_core::Engine::open(&root)?;
+            engine.record_sync_state(
+                profile_id,
+                name,
+                &initial_sha,
+                &initial_sha,
+                &format!("{dest_root}/{name}"),
+            )?;
+        }
+    }
+
+    // Diverge every file on both sides relative to the v1 baseline.
+    let mut local_shas = std::collections::BTreeMap::new();
+    for name in names {
+        let remote_bytes = format!("remote-v2-{name}-{stamp}").into_bytes();
+        let remote_tmp_dir = tempfile::tempdir()?;
+        let remote_tmp = remote_tmp_dir.path().join("remote.bin");
+        fs::write(&remote_tmp, &remote_bytes)?;
+        let receipt = root
+            .join("telegram/uploads")
+            .join(format!("m3m5-remote-{stamp}-{name}.json"));
+        if let Some(parent) = receipt.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        desktop::store(
+            &library,
+            &root,
+            &credentials,
+            &root.join("telegram/space.json"),
+            &root.join("telegram/catalogue.json"),
+            &format!("{dest_root}/{name}"),
+            &receipt,
+            &remote_tmp,
+            8 * 1024 * 1024,
+            None,
+            locale,
+            None,
+            Some(Arc::new(AtomicBool::new(false))),
+        )?;
+        let local_bytes = format!("local-v2-{name}-{stamp}").into_bytes();
+        fs::write(source.join(name), &local_bytes)?;
+        local_shas.insert(name, sha256_file(&source.join(name))?);
+    }
+    {
+        let mut engine = tele_drive_core::Engine::open(&root)?;
+        engine.save_sync_profile(
+            Some(profile_id),
+            &SyncProfileInput {
+                name: format!("m3-m5-online-{stamp}"),
+                local_root: source.to_string_lossy().into_owned(),
+                destination_root: dest_root.clone(),
+                mode: SyncMode::TwoWay,
+                allow_delete: true,
+                allow_mass_delete: true,
+                interval_seconds: None,
+                schedule_time: None,
+                schedule_cron: None,
+                include_patterns: Vec::new(),
+                exclude_patterns: Vec::new(),
+                enabled: false,
+            },
+        )?;
+        let preview = engine.plan_sync(profile_id, false)?;
+        assert_eq!(preview.run.conflicts, 3);
+        // Persist manual conflict choices (same core call as sync_conflict_resolve).
+        engine.set_sync_conflict_resolution(
+            profile_id,
+            "keep-local.txt",
+            Some(SyncConflictResolution::KeepLocal),
+        )?;
+        engine.set_sync_conflict_resolution(
+            profile_id,
+            "keep-remote.txt",
+            Some(SyncConflictResolution::KeepRemote),
+        )?;
+        engine.set_sync_conflict_resolution(profile_id, "keep-both.txt", None)?;
+    }
+
+    let report = desktop::run_sync(
+        &library,
+        &root,
+        &credentials,
+        profile_id,
+        false,
+        8 * 1024 * 1024,
+        None,
+        locale,
+        None,
+        Some(Arc::new(AtomicBool::new(false))),
+    )?;
+    assert_eq!(report["status"], "completed");
+    let entries: Vec<&Value> = report["entries"]
+        .as_array()
+        .map(|array| array.iter().collect())
+        .unwrap_or_default();
+    assert_eq!(entries.len(), 3);
+    for entry in &entries {
+        assert_eq!(entry["action"], "conflict");
+        assert_eq!(entry["status"], "done");
+    }
+
+    // Outcome checks.
+    let remote_shas: Vec<String> = {
+        let engine = tele_drive_core::Engine::open(&root)?;
+        engine
+            .latest_remote_versions()?
+            .into_iter()
+            .filter(|v| v.path.starts_with(&format!("{dest_root}/")))
+            .map(|v| v.content_sha256)
+            .collect()
+    };
+    // keep-local: remote content now matches local sha.
+    assert!(remote_shas.contains(&local_shas["keep-local.txt"]));
+    assert_eq!(
+        fs::read_to_string(source.join("keep-local.txt"))?,
+        format!("local-v2-keep-local.txt-{stamp}")
+    );
+
+    // keep-remote: local replaced by remote content, original local copy in sync-trash.
+    assert_eq!(
+        fs::read_to_string(source.join("keep-remote.txt"))?,
+        format!("remote-v2-keep-remote.txt-{stamp}")
+    );
+    let sync_trash_root = root.join("sync-trash").join(profile_id.to_string());
+    let mut trash_local_copy_found = false;
+    if let Ok(runs) = fs::read_dir(&sync_trash_root) {
+        for run in runs.flatten() {
+            let candidate = run.path().join("keep-remote.txt");
+            if candidate.is_file()
+                && fs::read_to_string(&candidate)? == format!("local-v2-keep-remote.txt-{stamp}")
+            {
+                trash_local_copy_found = true;
+            }
+        }
+    }
+    assert!(
+        trash_local_copy_found,
+        "keep-remote must preserve local copy in sync-trash"
+    );
+
+    // keep-both: original local bytes preserved in a conflict copy locally.
+    let mut keep_both_copy_found = false;
+    for entry in fs::read_dir(&source)?.flatten() {
+        let path = entry.path();
+        if path.file_name().and_then(|s| s.to_str()) != Some("keep-both.txt")
+            && path.is_file()
+            && fs::read_to_string(&path)? == format!("local-v2-keep-both.txt-{stamp}")
+        {
+            keep_both_copy_found = true;
+        }
+    }
+    assert!(
+        keep_both_copy_found,
+        "keep-both must preserve local conflict copy"
+    );
+
+    // Choices cleared and history events recorded; converged re-plan is empty.
+    let v1_for_download;
+    {
+        let mut engine = tele_drive_core::Engine::open(&root)?;
+        assert!(engine.sync_conflict_resolutions(profile_id)?.is_empty());
+        let events = engine.sync_events(profile_id, 0)?;
+        assert!(events.iter().any(|e| e.kind == "conflict_kept_both"));
+        let resolved: Vec<_> = events
+            .iter()
+            .filter(|e| e.kind == "conflict_resolved")
+            .collect();
+        assert!(
+            resolved.len() >= 2,
+            "expected 2 conflict_resolved events, got {}",
+            resolved.len()
+        );
+
+        let reprofile = engine.plan_sync(profile_id, false)?;
+        assert_eq!(reprofile.run.uploads, 0);
+        assert_eq!(reprofile.run.downloads, 0);
+        assert_eq!(reprofile.run.conflicts, 0);
+        assert!(reprofile.run.deletes_local == 0 && reprofile.run.deletes_remote == 0);
+        assert!(
+            reprofile.entries.is_empty(),
+            "converged plan must be empty, got {} entries",
+            reprofile.entries.len()
+        );
+        // Recording the latest converged plan keeps run state consistent.
+        assert_eq!(
+            engine.sync_run(reprofile.run.id)?.status,
+            tele_drive_core::SyncRunStatus::Planned
+        );
+
+        // M5: history for keep-local.txt has multiple versions; download v1 bytes.
+        let remote_local_path = format!("{dest_root}/keep-local.txt");
+        let history = engine.remote_versions_for_path(&remote_local_path)?;
+        assert!(
+            history.len() >= 2,
+            "expected remote history >=2 versions, got {}",
+            history.len()
+        );
+        assert!(history[0].version > history[history.len() - 1].version);
+        v1_for_download = history[history.len() - 1].clone();
+        engine.delete_sync_profile(profile_id)?;
+    }
+    let v1_out_dir = tempfile::tempdir()?;
+    let v1_out = v1_out_dir.path().join("downloaded-v1.txt");
+    desktop::download_version(
+        &library,
+        &root,
+        &credentials,
+        v1_for_download.chat_id,
+        v1_for_download.message_id,
+        &v1_for_download.sha256,
+        &v1_for_download.content_sha256,
+        v1_for_download.multipart,
+        v1_for_download.encrypted,
+        None,
+        &v1_out,
+        locale,
+        None,
+        Some(Arc::new(AtomicBool::new(false))),
+    )?;
+    assert_eq!(
+        fs::read(&v1_out)?,
+        v1_bytes["keep-local.txt"],
+        "historical v1 download must return original v1 bytes"
+    );
+    Ok(())
+}
+
 #[cfg(all(windows, target_arch = "x86_64", feature = "mount"))]
 #[test]
 #[ignore = "Requires WinFsp and a free drive letter; run explicitly with --ignored"]
