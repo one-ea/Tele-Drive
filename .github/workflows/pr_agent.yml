@@ -92,9 +92,9 @@ jobs:
             exit 0
           fi
 
-          max_tokens="${PR_AGENT_CUSTOM_MAX_TOKENS:-64000}"
+          max_tokens="${PR_AGENT_CUSTOM_MAX_TOKENS:-128000}"
           if [[ ! "$max_tokens" =~ ^[0-9]+$ || "$max_tokens" -lt 4096 ]]; then
-            max_tokens="64000"
+            max_tokens="128000"
           fi
 
           {
@@ -170,7 +170,7 @@ jobs:
           DYNACONF_CONFIG__FALLBACK_MODELS: '[]'
           DYNACONF_CONFIG__CUSTOM_MODEL_MAX_TOKENS: ${{ steps.config.outputs.max_tokens }}
           DYNACONF_CONFIG__MAX_MODEL_TOKENS: ${{ steps.config.outputs.max_tokens }}
-          DYNACONF_CONFIG__MAX_OUTPUT_TOKENS: '4096'
+          DYNACONF_CONFIG__MAX_OUTPUT_TOKENS: ${{ vars.PR_AGENT_MAX_OUTPUT_TOKENS || '16384' }}
           DYNACONF_CONFIG__RESPONSE_LANGUAGE: 'zh-CN'
           DYNACONF_CONFIG__OUTPUT_RUN_DETAILS: 'true'
           DYNACONF_CONFIG__LOG_LEVEL: 'INFO'
