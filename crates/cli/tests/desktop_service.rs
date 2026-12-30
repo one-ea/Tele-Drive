@@ -475,14 +475,19 @@ fn desktop_sync_real_flow() -> Result<(), Box<dyn Error>> {
     let local = source.join("sync-test.txt");
     fs::write(&local, &bytes)?;
     let expected = sha256_file(&local)?;
+    let stamp_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_millis();
+    let profile_name = format!("real-backup-{stamp_ms}");
+    let sync_subdir = format!("SyncTest_{stamp_ms}");
     let profile_id = {
         let mut engine = tele_drive_core::Engine::open(&root)?;
         let profile = engine.save_sync_profile(
             None,
             &tele_drive_core::SyncProfileInput {
-                name: "real-backup".into(),
+                name: profile_name.clone(),
                 local_root: source.to_string_lossy().into_owned(),
-                destination_root: format!("/{directory}/SyncTest"),
+                destination_root: format!("/{directory}/{sync_subdir}"),
                 mode: tele_drive_core::SyncMode::Backup,
                 allow_delete: false,
                 allow_mass_delete: false,
@@ -512,7 +517,7 @@ fn desktop_sync_real_flow() -> Result<(), Box<dyn Error>> {
     assert_eq!(report["run"]["uploads"], 1);
     assert_eq!(report["entries"][0]["action"], "upload");
     assert_eq!(report["entries"][0]["status"], "done");
-    let remote_path = format!("/{directory}/SyncTest/sync-test.txt");
+    let remote_path = format!("/{directory}/{sync_subdir}/sync-test.txt");
     {
         let mut engine = tele_drive_core::Engine::open(&root)?;
         assert!(
@@ -539,7 +544,7 @@ fn desktop_sync_real_flow() -> Result<(), Box<dyn Error>> {
     let remote_sha = sha256_file(&remote_source)?;
     let uploads = root.join("telegram/uploads");
     fs::create_dir_all(&uploads)?;
-    let conflict_receipt = uploads.join("sync-conflict-remote.json");
+    let conflict_receipt = uploads.join(format!("sync-conflict-remote-{stamp_ms}.json"));
     let space_path = root.join("telegram/space.json");
     let catalogue_path = root.join("telegram/catalogue.json");
     let stored = desktop::store(
@@ -566,9 +571,9 @@ fn desktop_sync_real_flow() -> Result<(), Box<dyn Error>> {
         engine.save_sync_profile(
             Some(profile_id),
             &tele_drive_core::SyncProfileInput {
-                name: "real-backup".into(),
+                name: profile_name.clone(),
                 local_root: source.to_string_lossy().into_owned(),
-                destination_root: format!("/{directory}/SyncTest"),
+                destination_root: format!("/{directory}/{sync_subdir}"),
                 mode: tele_drive_core::SyncMode::TwoWay,
                 allow_delete: true,
                 allow_mass_delete: true,
@@ -613,7 +618,9 @@ fn desktop_sync_real_flow() -> Result<(), Box<dyn Error>> {
                 .any(|version| version.path == remote_path && version.content_sha256 == remote_sha)
         );
         assert!(versions.iter().any(|version| {
-            version.path.starts_with(&format!("/{directory}/SyncTest/"))
+            version
+                .path
+                .starts_with(&format!("/{directory}/{sync_subdir}/"))
                 && version.path != remote_path
                 && version.content_sha256 == local_conflict_sha
         }));
