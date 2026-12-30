@@ -1,0 +1,94 @@
+# PR-Agent 自托管代码审查配置说明 / Self-hosted PR-Agent setup
+
+Tele-Drive 使用开源 [PR-Agent](https://github.com/The-PR-Agent/pr-agent)（MIT 许可证，非 Qodo 商业免费版）通过 **GitHub Actions** 进行代码审查。
+
+**为什么用它代替兔子（Qodo PR-Agent SaaS）的仓库绑定？**
+- PR-Agent 商业云版免费档只绑定 1 个仓库（或少量仓库）。
+- **自托管模式只消耗你自己的模型 API Key（按 Token 计费）和免费的 GitHub Actions 运行时长**（公开仓库 Actions 免费），**不限仓库数量**——同一个 API Key 可以同时给任意多个仓库做审查。
+
+---
+
+## 1. 快速配置（只配 Secret + 按需配 Variables）
+
+在仓库页面打开 **Settings → Secrets and variables → Actions**。
+
+### 必填：Secrets（机密）
+
+三选一（推荐第一种，兼容性最广）：
+
+| Secret 名称 | 用途 | 示例 |
+| --- | --- | --- |
+| **`PR_AGENT_API_KEY`** | 任何 **OpenAI 兼容 API** 的 Key（推荐） | DeepSeek / Kimi / 硅基流动 / OpenRouter / 各类中转网关的 API Key |
+| `ANTHROPIC_KEY` | Anthropic Claude 原生 API Key | `sk-ant-...` |
+| `OPENAI_KEY` | OpenAI 官方原生 API Key | `sk-...` |
+
+### 按需可选：Variables（普通变量，非机密）
+
+如果你用的是 **`PR_AGENT_API_KEY`**（OpenAI 兼容接口），建议配套设置以下 Variables（同一个页面切换到 **Variables** 标签添加）：
+
+| Variable 名称 | 说明 | 常用示例 |
+| --- | --- | --- |
+| `PR_AGENT_MODEL` | 模型 ID，**OpenAI 兼容接口必须带 `openai/` 前缀** | `openai/deepseek-chat`、`openai/deepseek-reasoner`、`openai/moonshot-v1-32k`、`openai/kimi-k2.5` |
+| `PR_AGENT_API_BASE` | OpenAI 兼容接口根地址（通常以 `/v1` 结尾，不要带 `/chat/completions`） | `https://api.deepseek.com/v1`、`https://api.moonshot.cn/v1`、`https://openrouter.ai/api/v1` |
+| `PR_AGENT_CUSTOM_MAX_TOKENS` | 模型上下文最大输入 Token 数（非内置模型建议显式设置） | `64000` 或 `128000` |
+| `PR_AGENT_AUTO_DESCRIBE` | 开 PR 时是否自动生成 PR 描述（`true`/`false`，默认 `true`） | `true` |
+
+#### 常见 Provider 一键参考
+
+- **DeepSeek**（便宜、代码能力好）：
+  - Secret `PR_AGENT_API_KEY` = 你的 DeepSeek Key
+  - Variable `PR_AGENT_API_BASE` = `https://api.deepseek.com/v1`
+  - Variable `PR_AGENT_MODEL` = `openai/deepseek-chat`
+  - Variable `PR_AGENT_CUSTOM_MAX_TOKENS` = `64000`
+  - 若用推理模型 `deepseek-reasoner`：另外建议在仓库 workflow 里把 `DYNACONF_CONFIG__NO_TEMPERATURE_MODELS` 设为 `'["deepseek-reasoner"]'`，或保持用 `deepseek-chat` 最稳。
+- **Kimi / Moonshot**：
+  - Secret `PR_AGENT_API_KEY` = Moonshot Key
+  - Variable `PR_AGENT_API_BASE` = `https://api.moonshot.cn/v1`
+  - Variable `PR_AGENT_MODEL` = `openai/kimi-k2-0905-preview`（或你在控制台开通的模型名）
+- **原生 Claude**（只加 Secret `ANTHROPIC_KEY`，可选 Variable `PR_AGENT_MODEL` = `anthropic/claude-sonnet-4-6`）
+- **原生 OpenAI**（只加 Secret `OPENAI_KEY`，可选 Variable `PR_AGENT_MODEL` = `gpt-4o-mini`）
+
+配置完 **立即生效**，不用改代码也不用重启任何服务。
+
+---
+
+## 2. 怎么触发审查
+
+1. **自动审查**：仓库内非 Draft 的 Pull Request 被创建（`opened`）或标记为就绪（`ready_for_review`）时，自动运行：
+   - `/describe`：生成中文 PR 摘要、修改文件清单；
+   - `/review`：输出结构化代码审查报告（安全问题、测试缺口、关键问题定位 `inline_key_issues` 行内评论）。
+   - 每次 push 新提交（`synchronize`）**不会**自动重跑（防止刷 Token）；想看新提交的审查，手动评论 `/review` 即可。
+2. **手动评论命令**（仅限仓库 Owner / Collaborator 且有写权限的用户，防止陌生人消耗额度）：
+   - `/review`：重新审查当前最新代码
+   - `/review -i`：只审查上次审查以来的增量改动（当 PR 描述里存在上次审查记录时）
+   - `/describe`：重新生成 PR 描述
+   - `/ask 这段改动在高并发下会有竞态吗？`：针对整个 PR 提问
+   - `/ask_line`（在具体代码行评论里使用）：针对单行代码提问
+   - `/help`：查看 PR-Agent 自带命令帮助
+3. **手动在 Actions 页面触发**：打开 **Actions → PR-Agent Review → Run workflow**，输入 `pr_number`（PR 编号），它会自动跑一次完整审查。
+
+---
+
+## 3. 本项目的安全与成本控制设计
+
+- **镜像版本锁定**：使用 Docker 镜像不可变 SHA-256 摘要 `pragent/pr-agent@sha256:94c7134d…`（对应官方 v0.51.0 发布版，带 GitHub Artifact Attestations 溯源），不随滚动标签更新而漂移。
+- **防外部白嫖 / 防恶意注入**：
+  - 外部 Fork PR **不会**自动触发审查（避免不可信代码改动 PR 描述触发提示词注入并消耗你的 API 额度）。
+  - 评论区命令会**通过 GitHub API 实时校验评论者的 collaborator 角色**，只有 `admin` / `maintain` / `write` 角色才会真正执行。
+  - 模型名称、API Base、模型上下文上限等 host-only 配置只放在 `.github/workflows/pr_agent.yml` 的 `env` 中，PR 分支里的 `.pr_agent.toml` **不能覆盖模型端点或注入自定义 API Key**。
+- **未配置 Key 时不红叉**：没设置任何模型 API Secret 时，工作流会打印 Notice 并绿色退出，不会给 PR 留下失败红叉。
+- **不阻塞合并**：`FAIL_ON_COMMAND_ERRORS` 设为 `false`；审查报告作为普通评论 / PR 描述更新发布，不作为强制 status check 拦截合并（除非你主动在分支保护里加它）。
+
+---
+
+## 4. 复制到其他仓库（不受仓库数限制）
+
+PR-Agent 自托管没有任何机器码或仓库绑定限制。要把同一套审查能力复制到你账号下的任何其他仓库：
+
+1. 把这三个文件复制到目标仓库根目录（GitHub Actions 只需 workflow 文件，`.pr_agent.toml` 可按项目改规则）：
+   - `.github/workflows/pr_agent.yml`
+   - `.pr_agent.toml`
+2. 在目标仓库（或者 GitHub 组织级别 `Settings → Secrets and variables → Actions`，用 Organization Secrets 一次性共享给多个仓库）设置同样的 Secret 和 Variables。
+3. 如果用的是组织（Organization）Secrets，设成 `All repositories` 或勾选需要的仓库即可一键共享，完全不受数量限制。
+
+English quickstart: set secret `PR_AGENT_API_KEY` plus variables `PR_AGENT_API_BASE` and `PR_AGENT_MODEL` (`openai/<model-id>`) for any OpenAI-compatible API, or `ANTHROPIC_KEY` / `OPENAI_KEY` for native providers. PR-Agent runs automatically on non-draft PRs from branches in the same repository and responds to `/review`, `/describe`, `/ask`, `/help` from users with write access. There is no repository count limit; the same secrets can be shared via Organization Secrets across unlimited repositories.

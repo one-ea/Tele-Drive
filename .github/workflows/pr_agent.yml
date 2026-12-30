@@ -1,0 +1,185 @@
+name: PR-Agent Review
+
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review]
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: 'Pull request number to review manually'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-agent-${{ github.event.pull_request.number || github.event.issue.number || inputs.pr_number }}
+  cancel-in-progress: false
+
+jobs:
+  pr_agent:
+    name: PR-Agent Review
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    # Cost & security gates:
+    # - Automatic reviews run only for same-repository (non-fork) PRs from non-bots.
+    # - Comment commands only start for OWNER / MEMBER / COLLABORATOR with write access
+    #   (verified in step below via collaborator permission API) and only for enabled commands.
+    # - Manual workflow_dispatch is available for admins running from the Actions tab.
+    if: >-
+      (github.event_name == 'workflow_dispatch') ||
+      (github.event_name == 'pull_request' &&
+        github.event.sender.type != 'Bot' &&
+        github.event.pull_request.head.repo.full_name == github.repository) ||
+      (github.event_name == 'issue_comment' &&
+        github.event.issue.pull_request &&
+        github.event.sender.type != 'Bot' &&
+        contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association) &&
+        (startsWith(github.event.comment.body, '/review') ||
+         startsWith(github.event.comment.body, '/describe') ||
+         startsWith(github.event.comment.body, '/improve') ||
+         startsWith(github.event.comment.body, '/ask') ||
+         startsWith(github.event.comment.body, '/help')))
+
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+
+    steps:
+      - name: Check model credentials and resolve configuration
+        id: config
+        shell: bash
+        env:
+          PR_AGENT_API_KEY: ${{ secrets.PR_AGENT_API_KEY }}
+          OPENAI_KEY: ${{ secrets.OPENAI_KEY }}
+          ANTHROPIC_KEY: ${{ secrets.ANTHROPIC_KEY }}
+          PR_AGENT_MODEL: ${{ vars.PR_AGENT_MODEL }}
+          PR_AGENT_API_BASE: ${{ vars.PR_AGENT_API_BASE }}
+          PR_AGENT_CUSTOM_MAX_TOKENS: ${{ vars.PR_AGENT_CUSTOM_MAX_TOKENS }}
+          PR_AGENT_AUTO_DESCRIBE: ${{ vars.PR_AGENT_AUTO_DESCRIBE }}
+        run: |
+          set -euo pipefail
+
+          model="${PR_AGENT_MODEL:-}"
+          api_base="${PR_AGENT_API_BASE:-}"
+          openai_key=""
+          anthropic_key=""
+
+          # Priority 1: custom OpenAI-compatible gateway key (PR_AGENT_API_KEY).
+          # Works for DeepSeek, Kimi/Moonshot, SiliconFlow, OpenRouter, or any
+          # gateway exposing POST <base>/chat/completions (usually base ends in /v1).
+          if [[ -n "${PR_AGENT_API_KEY}" ]]; then
+            if [[ -z "${model}" ]]; then model="openai/gpt-4o-mini"; fi
+            openai_key="${PR_AGENT_API_KEY}"
+          # Priority 2: native Anthropic Claude key
+          elif [[ -n "${ANTHROPIC_KEY}" ]]; then
+            if [[ -z "${model}" ]]; then model="anthropic/claude-sonnet-4-6"; fi
+            anthropic_key="${ANTHROPIC_KEY}"
+          # Priority 3: native OpenAI key
+          elif [[ -n "${OPENAI_KEY}" ]]; then
+            if [[ -z "${model}" ]]; then model="gpt-4o-mini"; fi
+            openai_key="${OPENAI_KEY}"
+          fi
+
+          if [[ -z "${openai_key}" && -z "${anthropic_key}" ]]; then
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::PR-Agent skipped: no model API secret configured. Add PR_AGENT_API_KEY (OpenAI-compatible gateway), ANTHROPIC_KEY, or OPENAI_KEY in Settings -> Secrets and variables -> Actions."
+            exit 0
+          fi
+
+          max_tokens="${PR_AGENT_CUSTOM_MAX_TOKENS:-64000}"
+          if [[ ! "$max_tokens" =~ ^[0-9]+$ || "$max_tokens" -lt 4096 ]]; then
+            max_tokens="64000"
+          fi
+
+          {
+            echo "enabled=true"
+            echo "model=$model"
+            echo "api_base=$api_base"
+            echo "max_tokens=$max_tokens"
+            echo "auto_describe=${PR_AGENT_AUTO_DESCRIBE:-true}"
+          } >> "$GITHUB_OUTPUT"
+
+          # Write key(s) to step env via GITHUB_ENV (masked by GitHub since they come from secrets).
+          # Native provider env vars recognized by PR-Agent's preflight (cloud_auth.py) and LiteLLM.
+          if [[ -n "$openai_key" ]]; then
+            printf 'OPENAI_KEY=%s\n' "$openai_key" >> "$GITHUB_ENV"
+            printf 'OPENAI_API_KEY=%s\n' "$openai_key" >> "$GITHUB_ENV"
+          fi
+          if [[ -n "$anthropic_key" ]]; then
+            printf 'ANTHROPIC_API_KEY=%s\n' "$anthropic_key" >> "$GITHUB_ENV"
+          fi
+
+      - name: Authorize comment command by repository permission
+        id: authorize
+        if: steps.config.outputs.enabled == 'true' && github.event_name == 'issue_comment'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          login=$(jq -r '.comment.user.login // ""' "$GITHUB_EVENT_PATH")
+          role=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$login/permission" --jq '.role_name' 2>/dev/null || echo none)
+          case "$role" in
+            admin|maintain|write)
+              echo "::notice::Authorized $login ($role) to run PR-Agent comment commands."
+              echo "enabled=true" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "::notice::Skipping PR-Agent: $login ($role) lacks write permission."
+              echo "enabled=false" >> "$GITHUB_OUTPUT"
+              ;;
+          esac
+
+      - name: Prepare PR event payload for manual dispatch
+        if: steps.config.outputs.enabled == 'true' && steps.authorize.outputs.enabled != 'false' && github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$PR_NUMBER" =~ ^[0-9]+$ ]] || { echo "PR_NUMBER must be numeric"; exit 1; }
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" > "$RUNNER_TEMP/pr.json"
+          jq -n --slurpfile pr "$RUNNER_TEMP/pr.json" \
+            '{action: "opened", pull_request: $pr[0], repository: $pr[0].base.repo, sender: $pr[0].user}' \
+            > "$GITHUB_WORKSPACE/pr-agent-event.json"
+          echo "manual=true" >> "$GITHUB_OUTPUT"
+        id: manual_event
+
+      - name: Run PR-Agent (pinned v0.51.0 image digest)
+        id: run_agent
+        if: steps.config.outputs.enabled == 'true' && steps.authorize.outputs.enabled != 'false'
+        uses: docker://pragent/pr-agent@sha256:94c7134dc1d6addde4e3d62738d6076996e3cf0ef561fc5e15eb72d46667e2dd
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          # Normal events read /github/workflow/event.json; manual dispatch reads our synthesized event in workspace.
+          GITHUB_EVENT_NAME: ${{ github.event_name == 'workflow_dispatch' && 'pull_request' || github.event_name }}
+          GITHUB_EVENT_PATH: ${{ github.event_name == 'workflow_dispatch' && '/github/workspace/pr-agent-event.json' || '/github/workflow/event.json' }}
+          # OpenAI-compatible endpoint URL (if set) for both LiteLLM env and PR-Agent preflight.
+          OPENAI_BASE_URL: ${{ steps.config.outputs.api_base }}
+          OPENAI_API_BASE: ${{ steps.config.outputs.api_base }}
+          # Dynaconf settings keys (DYNACONF_<SECTION>__<KEY>) - parsed by dynaconf env_loader.
+          DYNACONF_CONFIG__MODEL: ${{ steps.config.outputs.model }}
+          DYNACONF_CONFIG__MODEL_WEAK: ${{ vars.PR_AGENT_MODEL_WEAK || steps.config.outputs.model }}
+          DYNACONF_CONFIG__FALLBACK_MODELS: '[]'
+          DYNACONF_CONFIG__CUSTOM_MODEL_MAX_TOKENS: ${{ steps.config.outputs.max_tokens }}
+          DYNACONF_CONFIG__MAX_MODEL_TOKENS: ${{ steps.config.outputs.max_tokens }}
+          DYNACONF_CONFIG__MAX_OUTPUT_TOKENS: '4096'
+          DYNACONF_CONFIG__RESPONSE_LANGUAGE: 'zh-CN'
+          DYNACONF_CONFIG__OUTPUT_RUN_DETAILS: 'true'
+          DYNACONF_CONFIG__LOG_LEVEL: 'INFO'
+          DYNACONF_CONFIG__PROPAGATE_COMMAND_ERRORS: 'false'
+          # GitHub Action behavior: auto describe + review on PR events; no auto push triggers.
+          # Runner also reads GITHUB_ACTION_CONFIG.* directly via os.getenv.
+          # Note: in PR-Agent 0.51+ /improve is an alias for /review, so auto_improve stays off to avoid a duplicate review.
+          GITHUB_ACTION_CONFIG.AUTO_DESCRIBE: ${{ github.event_name == 'pull_request' && steps.config.outputs.auto_describe || 'false' }}
+          GITHUB_ACTION_CONFIG.AUTO_REVIEW: ${{ github.event_name == 'pull_request' && 'true' || 'false' }}
+          GITHUB_ACTION_CONFIG.AUTO_IMPROVE: 'false'
+          GITHUB_ACTION_CONFIG.PR_ACTIONS: '["opened", "reopened", "ready_for_review"]'
+          GITHUB_ACTION_CONFIG.FAIL_ON_COMMAND_ERRORS: 'false'

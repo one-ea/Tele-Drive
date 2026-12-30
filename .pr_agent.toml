@@ -1,0 +1,44 @@
+# Tele-Drive repository-level review policy for PR-Agent.
+# Sensitive settings (model provider, API base, API keys, system instructions)
+# are set ONLY in the GitHub Actions workflow so PR branches cannot override them.
+
+[pr_reviewer]
+inline_key_issues = true
+committable_code_suggestions = false
+require_security_review = true
+require_tests_review = true
+require_estimate_effort_to_review = true
+num_max_findings = 6
+min_finding_confidence = 3
+enable_review_labels_security = true
+enable_review_labels_effort = true
+publish_output_no_suggestions = true
+extra_instructions = """
+Project-specific context (Tele-Drive: Windows Telegram supergroup drive, Rust core/CLI + Tauri 2 + TypeScript):
+- IPC contract: Tauri 2 bare #[tauri::command] expects camelCase argument keys in JS invoke() (e.g. Rust profile_id -> profileId, force_mass_delete -> forceMassDelete). Flag snake_case keys in src/main.ts invoke() object literals as high-severity bugs.
+- Sync safety: sync never silently overwrites diverged content; conflict choices (keep_local / keep_remote / keep_both) must respect sync-trash local preservation and clear stored choices only after success. Deletions require explicit confirmation and bulk-deletion gating.
+- Distribution policy: Windows Beta packages are distributed UNSIGNED (NotSigned Authenticode) by explicit decision. Do NOT request code-signing certificates, SmartScreen bypasses or SignPath restoration. Do flag any secret, private key or passphrase written to disk or logs.
+- Locking & concurrency: Engine::open holds an exclusive repository.lock. Flag new long-running loops holding Engine (and thus the repository lock) across sleeps/awaits or UI calls.
+- Persistence & migrations: SQLite migrations use PRAGMA user_version (current schema v18). Flag schema changes without a versioned idempotent migration or updated version allowlist in crates/core/src/lib.rs.
+- UI & i18n: user-facing strings must exist in both zh and en in src/i18n.ts (Record<Key,string>). Respect Windows Classic tokens and avoid <tbody>/.file-name collisions in non-files main panels.
+"""
+
+[pr_description]
+enable_help_text = false
+enable_help_comment = false
+publish_description_as_comment = false
+add_original_user_description = true
+
+[pr_code_suggestions]
+extra_instructions = """
+Only suggest concrete, verifiable improvements. Do not suggest adding code signing or Authenticode certificates. Keep TypeScript and Rust style consistent with existing code. Never suggest introducing unwrap/expect on untrusted input in non-test code.
+"""
+
+[ignore]
+glob = [
+  'Cargo.lock',
+  'package-lock.json',
+  'src-tauri/gen/**',
+  'docs/THIRD-PARTY-NOTICES.md',
+  'docs/brand/**',
+]
