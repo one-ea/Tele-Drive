@@ -301,6 +301,7 @@ type UiSettings = {
   tdlib_path: string
   auto_start: boolean
   auto_mount: boolean
+  file_view: 'list' | 'grid'
 }
 
 type RemoteJob = {
@@ -387,6 +388,7 @@ const defaultUiSettings: UiSettings = {
   tdlib_path: '',
   auto_start: false,
   auto_mount: false,
+  file_view: 'list',
 }
 
 let uiSettings: UiSettings = { ...defaultUiSettings }
@@ -568,12 +570,15 @@ async function loadUiSettings() {
 }
 
 async function persistUiSettings(): Promise<boolean> {
+  // Snapshot at call time: resolving repositoryRoot() is asynchronous, and a
+  // later UI change must not rewrite the payload of an earlier save.
+  const snapshot = { ...uiSettings }
   if (!invoke) {
-    localStorage.setItem('tele-drive-ui', JSON.stringify(uiSettings))
+    localStorage.setItem('tele-drive-ui', JSON.stringify(snapshot))
     return true
   }
   try {
-    await invoke('save_ui_settings', { dataDir: await repositoryRoot(), settings: uiSettings })
+    await invoke('save_ui_settings', { dataDir: await repositoryRoot(), settings: snapshot })
     return true
   } catch (error) {
     showNotice(t('notice.settingsFailed', { error: friendlyError(error) }))
@@ -1134,6 +1139,32 @@ function updateSelection() {
   refreshNavTaskCount()
 }
 
+function fileViewMode(): 'list' | 'grid' {
+  return uiSettings.file_view === 'grid' ? 'grid' : 'list'
+}
+
+function applyFileViewMode() {
+  const mode = fileViewMode()
+  const wrapper = document.querySelector<HTMLElement>('[data-main-panel="files"] .table-wrapper')
+  if (wrapper) wrapper.classList.toggle('is-grid', mode === 'grid')
+  document.querySelectorAll<HTMLButtonElement>('[data-file-view]').forEach((button) => {
+    const active = button.dataset.fileView === mode
+    button.classList.toggle('active', active)
+    button.setAttribute('aria-pressed', String(active))
+  })
+}
+
+function setFileViewMode(mode: 'list' | 'grid') {
+  if (fileViewMode() === mode) {
+    showNotice(t(mode === 'grid' ? 'notice.gridAlready' : 'notice.listAlready'))
+    return
+  }
+  uiSettings.file_view = mode
+  applyFileViewMode()
+  void persistUiSettings()
+  showNotice(t(mode === 'grid' ? 'notice.gridApplied' : 'notice.listApplied'))
+}
+
 // The sidebar badge always reflects every local task (localTaskTotal is kept in
 // sync with task_page counts while the Task Center is active) plus remote jobs.
 function refreshNavTaskCount() {
@@ -1324,7 +1355,7 @@ function renderRows() {
             ? t('table.statusFailed')
             : t('table.statusSynced')
     return `<tr data-path="${path}" data-kind="${row.kind}" data-remote="${row.remote ? 'true' : 'false'}">
-    <th scope="row"><label class="file-name"><input type="checkbox" aria-label="${escapeHtml(t('actions.selectRow', { name: row.name }))}" />${rowIcon(row)}${row.kind === 'folder' ? `<button class="folder-link" type="button" data-open-folder="${path}" aria-label="${escapeHtml(t('actions.openFolder', { name: row.name }))}">${name}</button>` : `<span>${name}</span>`}</label></th>
+    <th scope="row"><label class="file-name"><input type="checkbox" aria-label="${escapeHtml(t('actions.selectRow', { name: row.name }))}" />${rowIcon(row)}${row.kind === 'folder' ? `<button class="folder-link" type="button" data-open-folder="${path}" aria-label="${escapeHtml(t('actions.openFolder', { name: row.name }))}" title="${name}">${name}</button>` : `<span title="${name}">${name}</span>`}</label></th>
     <td data-label="${escapeHtml(t('table.modified'))}">${escapeHtml(row.modified)}</td>
     <td class="numeric" data-label="${escapeHtml(t('table.size'))}">${escapeHtml(row.size)}</td>
     <td data-label="${escapeHtml(t('table.status'))}"><span class="status ${row.status}"><span class="status-dot"></span>${escapeHtml(statusLabel)}</span></td>
@@ -3299,6 +3330,7 @@ function renderTrashPage(entries: TrashEntry[] | null, fallbackText?: string) {
 
 function render() {
   document.querySelectorAll('dialog').forEach((dialog) => dialog.remove())
+  const viewMode = fileViewMode()
   document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
     <div class="app-shell">
       <header class="topbar">
@@ -3341,8 +3373,8 @@ function render() {
           <div class="breadcrumb" aria-label="${escapeHtml(t('breadcrumb.aria'))}" data-breadcrumb></div>
           <div class="page-heading"><div><h1 data-page-title>${escapeHtml(t('breadcrumb.localRoot'))}</h1><p data-page-summary>${escapeHtml(t('common.loading'))}</p><button class="button secondary search-results-link" type="button" data-open-global-search hidden>${escapeHtml(t('searchPage.openResults'))}</button></div><div class="heading-actions"><button class="button secondary" type="button" id="new-folder-button">${icon('folder')}${escapeHtml(t('actions.newFolder'))}</button><button class="button primary" type="button" id="upload-button">${icon('upload')}<span data-upload-label>${escapeHtml(t('actions.uploadLocal'))}</span></button><button class="button secondary" type="button" id="refresh-remote-button" hidden>${icon('transfer')}${escapeHtml(t('actions.refreshRemote'))}</button><input id="file-picker" class="sr-only" type="file" multiple /></div></div>
           <section class="browser-panel" aria-labelledby="file-list-heading">
-            <div class="toolbar"><div class="selection-label"><input type="checkbox" id="select-all" aria-label="${escapeHtml(t('table.selectAll'))}" /> <span id="selection-count">${escapeHtml(t('table.selected', { count: 0 }))}</span></div><div class="toolbar-actions"><button class="toolbar-button" type="button" id="sort-name">${escapeHtml(t('table.sortName'))} ${icon('chevron')}</button><button class="toolbar-icon active" type="button" aria-label="${escapeHtml(t('table.listView'))}">${icon('list')}</button><button class="toolbar-icon" type="button" aria-label="${escapeHtml(t('table.gridView'))}">${icon('grid')}</button></div></div>
-            <div class="table-wrapper" tabindex="0" role="region" aria-labelledby="file-list-heading"><h2 id="file-list-heading" class="sr-only">${escapeHtml(t('table.caption'))}</h2><table><caption class="sr-only">${escapeHtml(t('table.caption'))}</caption><colgroup><col class="col-name" /><col class="col-modified" /><col class="col-size" /><col class="col-status" /><col class="col-action" /></colgroup><thead><tr><th scope="col">${escapeHtml(t('table.name'))}</th><th scope="col">${escapeHtml(t('table.modified'))}</th><th scope="col" class="numeric">${escapeHtml(t('table.size'))}</th><th scope="col">${escapeHtml(t('table.status'))}</th><th scope="col"><span class="sr-only">${escapeHtml(t('table.actions'))}</span></th></tr></thead><tbody>${renderRows()}</tbody></table></div>
+            <div class="toolbar"><div class="selection-label"><input type="checkbox" id="select-all" aria-label="${escapeHtml(t('table.selectAll'))}" /> <span id="selection-count">${escapeHtml(t('table.selected', { count: 0 }))}</span></div><div class="toolbar-actions"><button class="toolbar-button" type="button" id="sort-name">${escapeHtml(t('table.sortName'))} ${icon('chevron')}</button><button class="toolbar-icon${viewMode === 'list' ? ' active' : ''}" type="button" data-file-view="list" aria-pressed="${viewMode === 'list'}" aria-label="${escapeHtml(t('table.listView'))}">${icon('list')}</button><button class="toolbar-icon${viewMode === 'grid' ? ' active' : ''}" type="button" data-file-view="grid" aria-pressed="${viewMode === 'grid'}" aria-label="${escapeHtml(t('table.gridView'))}">${icon('grid')}</button></div></div>
+            <div class="table-wrapper${viewMode === 'grid' ? ' is-grid' : ''}" tabindex="0" role="region" aria-labelledby="file-list-heading"><h2 id="file-list-heading" class="sr-only">${escapeHtml(t('table.caption'))}</h2><table><caption class="sr-only">${escapeHtml(t('table.caption'))}</caption><colgroup><col class="col-name" /><col class="col-modified" /><col class="col-size" /><col class="col-status" /><col class="col-action" /></colgroup><thead><tr><th scope="col">${escapeHtml(t('table.name'))}</th><th scope="col">${escapeHtml(t('table.modified'))}</th><th scope="col" class="numeric">${escapeHtml(t('table.size'))}</th><th scope="col">${escapeHtml(t('table.status'))}</th><th scope="col"><span class="sr-only">${escapeHtml(t('table.actions'))}</span></th></tr></thead><tbody>${renderRows()}</tbody></table></div>
             <div class="toolbar" data-pager hidden style="display:none;border-block-start:1px solid var(--border-soft)"><span class="selection-label" data-page-status aria-live="polite"></span><div class="toolbar-actions"><button class="button secondary" type="button" data-page-prev>${escapeHtml(t('pagination.prev'))}</button><button class="button secondary" type="button" data-page-next>${escapeHtml(t('pagination.next'))}</button></div></div>
           </section>
           </div>
@@ -4112,6 +4144,7 @@ function render() {
   document.body.append(licensesDialog)
 
   applySettingsValues()
+  applyFileViewMode()
   applyNetworkForm()
   updateTransfers()
   // The shell is rebuilt from scratch (boot and locale/theme rerenders), so the
@@ -4325,11 +4358,8 @@ function bindInteractions() {
     updateRows()
     showNotice(t('notice.sortApplied'))
   })
-  document.querySelector<HTMLButtonElement>('[aria-label="' + t('table.gridView') + '"]')?.addEventListener('click', () => {
-    showNotice(t('notice.gridUnavailable'))
-  })
-  document.querySelector<HTMLButtonElement>('[aria-label="' + t('table.listView') + '"]')?.addEventListener('click', () => {
-    showNotice(t('notice.listAlready'))
+  document.querySelectorAll<HTMLButtonElement>('[data-file-view]').forEach((button) => {
+    button.addEventListener('click', () => setFileViewMode(button.dataset.fileView === 'grid' ? 'grid' : 'list'))
   })
   bindTaskCenterPanel()
   bindTrashPanel()

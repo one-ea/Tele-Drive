@@ -237,6 +237,7 @@ struct UiSettings {
     tdlib_path: String,
     auto_start: bool,
     auto_mount: bool,
+    file_view: String,
 }
 
 impl Default for UiSettings {
@@ -249,6 +250,7 @@ impl Default for UiSettings {
             tdlib_path: String::new(),
             auto_start: false,
             auto_mount: false,
+            file_view: "list".into(),
         }
     }
 }
@@ -5624,6 +5626,22 @@ mod tests {
             manifest("222", false, "download_reupload"),
         )?;
         assert!(validate_migration_target(&root, &inside.display().to_string()).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn ui_settings_file_view_defaults_to_list_and_round_trips_grid(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        assert_eq!(UiSettings::default().file_view, "list");
+        let legacy: UiSettings = serde_json::from_value(json!({"locale": "en"}))?;
+        assert_eq!(legacy.file_view, "list");
+        let grid: UiSettings = serde_json::from_value(json!({"file_view": "grid"}))?;
+        assert_eq!(grid.file_view, "grid");
+        let encoded = serde_json::to_value(UiSettings {
+            file_view: "grid".into(),
+            ..UiSettings::default()
+        })?;
+        assert_eq!(encoded["file_view"], "grid");
         Ok(())
     }
 }

@@ -377,6 +377,7 @@ async function mockTauri(
               tdlib_path: '',
               auto_start: false,
               auto_mount: false,
+              file_view: 'list',
             }
           case 'save_ui_settings':
             return null
@@ -1059,6 +1060,51 @@ test('local browsing uses SQLite pages and backend search without full catalogue
 
   const allCalls = await page.evaluate(() => window.__testState.calls.map((call: { cmd: string }) => call.cmd))
   expect(allCalls).not.toContain('local_catalogue')
+})
+
+test('file grid view toggles cards, keeps selection and persists the chosen layout', async ({ page }) => {
+  const items: MockLocalItem[] = [
+    { name: 'Docs', path: '/Docs', kind: 'folder' },
+    { name: 'report.pdf', path: '/report.pdf', kind: 'file', size: 2048 },
+    { name: 'notes.txt', path: '/notes.txt', kind: 'file', size: 12 },
+  ]
+  await mockTauri(page, { localItems: items })
+  await page.goto('/')
+  await expect(page.locator('tbody tr[data-path="/Docs"]')).toBeVisible()
+  const wrapper = page.locator('.table-wrapper')
+  const listButton = page.locator('[data-file-view="list"]')
+  const gridButton = page.locator('[data-file-view="grid"]')
+  await expect(wrapper).not.toHaveClass(/is-grid/)
+  await expect(listButton).toHaveClass(/active/)
+  await expect(listButton).toHaveAttribute('aria-pressed', 'true')
+  await expect(gridButton).toHaveAttribute('aria-pressed', 'false')
+
+  await gridButton.click()
+  await expect(wrapper).toHaveClass(/is-grid/)
+  await expect(gridButton).toHaveClass(/active/)
+  await expect(gridButton).toHaveAttribute('aria-pressed', 'true')
+  await expect(listButton).not.toHaveClass(/active/)
+  await expect(page.locator('.table-wrapper.is-grid tbody')).toHaveCSS('display', 'grid')
+  await expect(page.locator('thead')).toBeHidden()
+  await expect(page.locator('tbody tr[data-path="/Docs"]')).toBeVisible()
+
+  // Selection and action controls keep working inside grid cards.
+  await page.locator('tbody tr[data-path="/Docs"] .file-name input[type="checkbox"]').check()
+  await expect(page.locator('#selection-count')).toContainText('1')
+  await expect(page.locator('tbody tr[data-path="/Docs"]')).toHaveClass(/is-selected/)
+  await page.locator('tbody tr[data-path="/report.pdf"] [data-row-action="/report.pdf"]').click()
+  await expect(page.locator('dialog[open]')).toBeVisible()
+  await page.keyboard.press('Escape')
+
+  await gridButton.click()
+  await expect(wrapper).toHaveClass(/is-grid/)
+  await listButton.click()
+  await expect(wrapper).not.toHaveClass(/is-grid/)
+  await expect(listButton).toHaveClass(/active/)
+  await expect(gridButton).toHaveAttribute('aria-pressed', 'false')
+  await expect.poll(async () => page.evaluate(() => window.__testState.calls
+    .filter((call: { cmd: string }) => call.cmd === 'save_ui_settings')
+    .map((call: { args: { settings?: { file_view?: string } } }) => call.args.settings?.file_view))).toEqual(['grid', 'list'])
 })
 
 test('task center navigates, filters, pages and controls local tasks without full catalogue IPC', async ({ page }) => {

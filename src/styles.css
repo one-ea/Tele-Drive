@@ -1282,6 +1282,165 @@ tbody tr:hover .row-action .icon-button,
   white-space: normal;
 }
 
+/* File grid view: same table markup, rendered as cards without losing selection,
+   action menus, DOM search filtering or locate-to-folder behavior. */
+.table-wrapper.is-grid {
+  max-block-size: min(560px, 56dvh);
+}
+
+.table-wrapper.is-grid table,
+.table-wrapper.is-grid tbody {
+  display: block;
+  min-inline-size: 0;
+}
+
+.table-wrapper.is-grid colgroup,
+.table-wrapper.is-grid thead {
+  display: none;
+}
+
+.table-wrapper.is-grid tbody {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(188px, 1fr));
+  gap: 10px;
+  padding: 12px;
+}
+
+.table-wrapper.is-grid tbody tr {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-block-size: 132px;
+  margin: 0;
+  padding: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-sm);
+  transition: background-color 120ms ease, border-color 120ms ease, box-shadow 160ms ease;
+}
+
+.table-wrapper.is-grid tbody tr[hidden] {
+  display: none;
+}
+
+.table-wrapper.is-grid tbody tr:hover {
+  background: var(--surface-hover);
+  border-color: var(--accent-border-soft);
+}
+
+.table-wrapper.is-grid tbody tr.is-selected {
+  background: var(--selected);
+  border-color: var(--accent-border);
+  box-shadow: inset 3px 0 var(--accent);
+}
+
+.table-wrapper.is-grid tbody tr.is-located {
+  background: var(--accent-soft);
+  outline: 1px solid var(--accent-border);
+  outline-offset: -1px;
+}
+
+.table-wrapper.is-grid tbody tr > *,
+.table-wrapper.is-grid tbody tr:hover th,
+.table-wrapper.is-grid tbody tr:hover td,
+.table-wrapper.is-grid tbody tr.is-selected th,
+.table-wrapper.is-grid tbody tr.is-selected td,
+.table-wrapper.is-grid tbody tr.is-located > * {
+  block-size: auto;
+  padding: 0;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  outline: none;
+  white-space: normal;
+  text-align: start;
+  box-shadow: none;
+}
+
+.table-wrapper.is-grid tbody th {
+  position: static;
+  inline-size: 100%;
+  min-inline-size: 0;
+  font-weight: 400;
+}
+
+.table-wrapper.is-grid .file-name {
+  inline-size: 100%;
+  min-inline-size: 0;
+  padding-inline-end: 26px;
+  align-items: center;
+  gap: 8px;
+}
+
+.table-wrapper.is-grid .file-name > span:last-child,
+.table-wrapper.is-grid .folder-link {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.table-wrapper.is-grid .file-icon {
+  inline-size: 32px;
+  block-size: 32px;
+}
+
+.table-wrapper.is-grid .file-icon .icon {
+  inline-size: 18px;
+  block-size: 18px;
+}
+
+.table-wrapper.is-grid tbody td {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: 1.35;
+}
+
+.table-wrapper.is-grid tbody td::before {
+  content: attr(data-label);
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
+.table-wrapper.is-grid tbody td.row-action {
+  position: absolute;
+  inset-block-start: 6px;
+  inset-inline-end: 6px;
+  inline-size: auto;
+  block-size: auto;
+  text-align: end;
+}
+
+.table-wrapper.is-grid tbody td.row-action::before {
+  content: none;
+}
+
+.table-wrapper.is-grid tbody tr.empty-row {
+  grid-column: 1 / -1;
+  display: block;
+  min-block-size: 260px;
+  padding: 0;
+  border: 0;
+  background: var(--surface);
+}
+
+.table-wrapper.is-grid tbody tr.empty-row td {
+  display: block;
+  block-size: 260px;
+  padding: 28px;
+  background: transparent;
+  text-align: center;
+}
+
+.table-wrapper.is-grid tbody tr.empty-row td::before {
+  content: none;
+}
+
 .empty-state {
   display: flex;
   flex-direction: column;
