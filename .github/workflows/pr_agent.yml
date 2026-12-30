@@ -105,9 +105,10 @@ jobs:
             esac
           fi
 
-          max_tokens="${PR_AGENT_CUSTOM_MAX_TOKENS:-128000}"
+          # DeepSeek v4.1 Flash Free supports 320K context (gateway /models lists a conservative 198K).
+          max_tokens="${PR_AGENT_CUSTOM_MAX_TOKENS:-320000}"
           if [[ ! "$max_tokens" =~ ^[0-9]+$ || "$max_tokens" -lt 4096 ]]; then
-            max_tokens="128000"
+            max_tokens="320000"
           fi
 
           {
@@ -127,6 +128,16 @@ jobs:
           fi
           if [[ -n "$anthropic_key" ]]; then
             printf 'ANTHROPIC_API_KEY=%s\n' "$anthropic_key" >> "$GITHUB_ENV"
+          fi
+
+          # Auto-register the bare model ID (without provider/ prefix) as reasoning-capable so
+          # PR-Agent forwards reasoning_effort for custom OpenAI-compatible model IDs that
+          # LiteLLM does not know. Derived from PR_AGENT_MODEL (e.g. "openai/deepseek-v4.1-flash-free#max"
+          # -> ["deepseek-v4.1-flash-free"]), so future model renames need no extra variable.
+          if [[ -n "$openai_key" && "$reasoning_effort" != "none" ]]; then
+            bare_model="${model##*/}"
+            additional_reasoning_models=$(jq -cn --arg m "$bare_model" '[$m]')
+            printf 'DYNACONF_CONFIG__ADDITIONAL_REASONING_EFFORT_MODELS=%s\n' "$additional_reasoning_models" >> "$GITHUB_ENV"
           fi
 
       - name: Authorize comment command by repository permission
@@ -212,8 +223,8 @@ jobs:
           DYNACONF_CONFIG__MAX_MODEL_TOKENS: ${{ steps.config.outputs.max_tokens }}
           DYNACONF_CONFIG__MAX_OUTPUT_TOKENS: ${{ vars.PR_AGENT_MAX_OUTPUT_TOKENS || '32768' }}
           # DeepSeek v4.1 Flash Free "#max" variant => reasoning_effort=max on OpenAI-compatible requests.
+          # (ADDITIONAL_REASONING_EFFORT_MODELS is derived and exported in the config step via GITHUB_ENV.)
           DYNACONF_CONFIG__REASONING_EFFORT: ${{ steps.config.outputs.reasoning_effort }}
-          DYNACONF_CONFIG__ADDITIONAL_REASONING_EFFORT_MODELS: ${{ vars.PR_AGENT_ADDITIONAL_REASONING_MODELS || '["deepseek-v4.1-flash-free"]' }}
           DYNACONF_CONFIG__RESPONSE_LANGUAGE: 'zh-CN'
           DYNACONF_CONFIG__OUTPUT_RUN_DETAILS: 'true'
           DYNACONF_CONFIG__LOG_LEVEL: 'INFO'

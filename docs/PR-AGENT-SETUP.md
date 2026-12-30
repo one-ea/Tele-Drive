@@ -20,8 +20,8 @@ Tele-Drive 使用开源 [PR-Agent](https://github.com/The-PR-Agent/pr-agent)（M
 | Variable `PR_AGENT_API_BASE` | `https://100milionseek.top/v1` | OpenAI 兼容根地址；Jev 调用 `<base>/systemone` |
 | Variable `PR_AGENT_MODEL` | `openai/deepseek-v4.1-flash-free#max` | workflow 自动把 `#max` 拆成 `reasoning_effort=max` + 裸模型 ID（LiteLLM 不接受 `#max` 作为模型名） |
 | Variable `PR_AGENT_REASONING_EFFORT` | `max` | 当 `PR_AGENT_MODEL` 不带 `#后缀` 时使用的推理强度 |
-| Variable `PR_AGENT_ADDITIONAL_REASONING_EFFORT_MODELS` | `["deepseek-v4.1-flash-free"]` | 告诉 PR-Agent 该自定义模型支持 `reasoning_effort`（LiteLLM 默认不认识此 ID） |
-| Variable `PR_AGENT_CUSTOM_MAX_TOKENS` | `128000` | 输入上下文上限（官方网关该模型 context=198000） |
+| （自动派生）`DYNACONF_CONFIG__ADDITIONAL_REASONING_EFFORT_MODELS` | `["deepseek-v4.1-flash-free"]` | workflow 从 `PR_AGENT_MODEL` 去掉 `openai/` 前缀自动生成并导出，让 PR-Agent 对自定义 OpenAI 兼容模型转发 `reasoning_effort`；换模型无需额外变量 |
+| Variable `PR_AGENT_CUSTOM_MAX_TOKENS` | `320000` | 模型上下文上限 320K（官方网关 `/models` 标称 198000 偏保守，实际可突破 198K 到 320K） |
 | Variable `PR_AGENT_MAX_OUTPUT_TOKENS` | `32768` | 输出上限（官方网关 max_output_tokens=65536，为 max 推理链留足空间） |
 | Variable `PR_AGENT_TRIAGE` | `true` | 启用 Jev 前置分诊与路由；设为 `false` 可关闭 |
 | Variable `PR_AGENT_TRIAGE_MODEL` | `jev-1.13-free`（默认） | Jev 模型 ID |
@@ -32,7 +32,7 @@ Tele-Drive 使用开源 [PR-Agent](https://github.com/The-PR-Agent/pr-agent)（M
 | 模型 | 端点 | 能力 | 用途 |
 | --- | --- | --- | --- |
 | `jev-1.13-free` | `POST /v1/systemone`（`{model, state, questions}`） | `choice` / `noul` / `score`，无自由文本；quota_multiplier 0.2 | 变更分类、风险等级、专项重点、5 项护栏概率 |
-| `deepseek-v4.1-flash-free`（`#max`） | `POST /v1/chat/completions`（经 PR-Agent/LiteLLM） | 198K 上下文 / 最大 65536 输出，`reasoning_effort=max` | 中文 PR 描述、深度代码审查、行内修复建议、风险评级/合并建议/优先文件 |
+| `deepseek-v4.1-flash-free`（`#max`） | `POST /v1/chat/completions`（经 PR-Agent/LiteLLM） | **320K 上下文**（官方网关 `/models` 标称 198K，实际可突破 198K 到 320K）/ 最大 65536 输出，`reasoning_effort=max` | 中文 PR 描述、深度代码审查、行内修复建议、风险评级/合并建议/优先文件 |
 
 ---
 
@@ -153,7 +153,7 @@ flowchart TD
 | 项目变化 | 需要改哪里 | 自动/手动 |
 | --- | --- | --- |
 | SQLite schema 版本升级（如 v18→v19） | 只需按现有流程更新 `crates/core/src/lib.rs` allowlist；`scripts/jev_triage.py` 自动读取当前最大版本并写入 Jev 状态与深度检查清单 | **自动生效** |
-| 修改模型或推理强度（如换 `#high`、换模型 ID） | 改 Variables：`PR_AGENT_MODEL`（可带 `#max/#high`）、`PR_AGENT_REASONING_EFFORT`；若换自定义模型再加 `PR_AGENT_ADDITIONAL_REASONING_MODELS` 与 `PR_AGENT_TRIAGE_MODEL` | 改完即生效 |
+| 修改模型或推理强度（如换 `#high`、换模型 ID） | 改 Variables：`PR_AGENT_MODEL`（可带 `#max/#high`）、`PR_AGENT_REASONING_EFFORT`、`PR_AGENT_TRIAGE_MODEL`；`ADDITIONAL_REASONING_EFFORT_MODELS` 会自动从模型名派生 | 改完即生效 |
 | 新增关键模块/目录（如同步新子模块、新 IPC 文件） | 在 `scripts/jev_triage.py` 的 `PATH_RULES` 加 glob、必要时加入 `FORCE_DEEP_FLAGS`，并在本文件 2.2 节风险表登记 | 手动 + 跑测试 |
 | 项目政策变化（如分发政策、安全红线） | 同步改三处：`.pr_agent.toml` 的 `extra_instructions`、`scripts/jev_triage.py` 对应清单常量、`docs/PR-AGENT-SETUP.md`；并更新 `scripts/test_jev_triage.py` 断言 | 手动 |
 | 新增 Tauri command / 改 IPC 契约 | 运行 `python scripts/check-ipc-args.py`；如需支持动态调用，更新检查脚本与 IPC 检查清单 | 手动 |
@@ -189,5 +189,12 @@ English quickstart: set secret `PR_AGENT_API_KEY` plus variables `PR_AGENT_API_B
 2026-12-30 在官方域名 `https://100milionseek.top/v1` 的端到端实测：
 - 早期测试 PR #2（代码）：Jev 分诊识别 `change_type=code` 放行；PR-Agent 用 `openai/deepseek-v4.1-flash-free` 在 11.2s 内（3,353 输入 / 1,281 输出 tokens）完成中文审查，精准识别出非原子覆盖写文件导致原内容截断丢失的风险并给出原子替换修复。
 - 早期测试 PR #3（纯文档）：Jev 返回 `docs_only`（置信度 1.00）、`risk_level=low`、需要深度审查概率 `0.03`，自动跳过 DeepSeek 审查容器（零聊天模型 Token 消耗），发布 Jev 分诊说明评论，全流程 21 秒完成。
-- 扩展为三层机制后（本文件 2.x 节）：本地 20+ 单元测试全部通过；真实 Jev 矩阵验证 5 类代表性变更全部准确分层（纯文档 → skip；同步破坏性覆盖 → deep/sync_safety；Tauri snake_case IPC 改动 → deep/ipc_ui；工作流泄密 → deep/security_credentials；SQLite 迁移 → deep/persistence_migrations）；GitHub Actions 端到端测试 PR 已验证（见后续记录）。
+- 扩展为三层机制后（本文件 2.x 节）：本地 20 个单元测试全部通过；真实 Jev 矩阵验证 5 类代表性变更全部准确分层（纯文档 → skip；同步破坏性覆盖 → deep/sync_safety；Tauri snake_case IPC 改动 → deep/ipc_ui；工作流泄密 → deep/security_credentials；SQLite 迁移 → deep/persistence_migrations）。
+- GitHub Actions 端到端测试 PR（#4–#7，均已关闭并删除分支）：
+  - **PR #4（纯文档）**：Jev 判 `docs_only` / `low` / deep 概率 `0.03` → **skip**，未启动 PR-Agent 容器，发布 `<!-- jev-triage-skip -->` 评论，全流程约 28 秒；
+  - **PR #7（纯 UI CSS）**：Jev 判 `ui_frontend` / `low` / `general` → **standard**，`NUM_MAX_FINDINGS=6`、`MIN_FINDING_CONFIDENCE=3`，成功发布审查；
+  - **PR #6（新增 `src-tauri/nsis/_tmp_review_deep_probe.nsh`）**：路径 `release_ci` 硬保护 + Jev `risk=high`、`focus=security_credentials` → **deep**，发布 `<!-- jev-triage-deep -->` 评论；PR-Agent 审查输出 Risk level **High**、Merge recommendation **Changes required**、Priority files，并准确指出明文 HTTP 下载可执行文件缺少签名/完整性校验、删除卸载程序等高危问题；
+  - **PR #5（普通脚本）**：Jev 保守判 `release_ci` → deep，审查输出 Risk level 与行内“非原子写入”问题；说明 `change_type` 为 `release_ci` 时也会进入 deep；
+  - **手动 `/review`（在 PR #6 评论）**：权限校验通过（`Authorized one-ea (admin)`），Jev advisory 分诊仍执行但不跳过，PR-Agent 审查成功；
+  - **`#max` 实证**：PR-Agent 日志确认 `Adding reasoning_effort with value max to model openai/deepseek-v4.1-flash-free.`，且无 `Invalid additional_reasoning_effort_models` 警告。
 - CodeRabbit 评论及工作流 bot 自身评论触发的 `issue_comment` 均自动 `skipped`，无循环触发。
