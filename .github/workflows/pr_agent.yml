@@ -208,9 +208,12 @@ jobs:
         if: steps.config.outputs.enabled == 'true' && steps.authorize.outputs.enabled != 'false' && steps.triage.outputs.skip_review != 'true'
         shell: bash
         env:
-          # Optional fine-grained PAT (issues: write) as CODERABBIT_TRIGGER_TOKEN so the
-          # @coderabbitai review comment is posted by a user account; defaults to github-actions[bot].
-          GH_TOKEN: ${{ secrets.CODERABBIT_TRIGGER_TOKEN || github.token }}
+          # Label operations use the workflow token. The optional fine-grained PAT
+          # (Issues: write) is only used for the @coderabbitai review comment because
+          # CodeRabbit ignores commands posted by github-actions[bot].
+          GH_TOKEN: ${{ github.token }}
+          CODERABBIT_USER_TOKEN: ${{ secrets.CODERABBIT_TRIGGER_TOKEN }}
+          CODERABBIT_HAS_USER_TOKEN: ${{ secrets.CODERABBIT_TRIGGER_TOKEN != '' }}
           PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number || inputs.pr_number }}
           TRIAGE_TIER: ${{ steps.triage.outputs.review_tier }}
           CODERABBIT_TRIGGER: ${{ vars.PR_AGENT_CODERABBIT_TRIGGER || 'deep' }}
@@ -237,17 +240,23 @@ jobs:
             echo "::notice::PR already labeled coderabbit-review."
           else
             gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/labels" -f 'labels[]=coderabbit-review' >/dev/null
-            echo "::notice::Added coderabbit-review label to trigger CodeRabbit review."
+            echo "::notice::Added coderabbit-review label."
           fi
-          # Under 10 stars CodeRabbit disables automatic reviews; a per-commit command comment requests one.
+          # Under 10 stars CodeRabbit disables automatic reviews and ignores bot-authored
+          # command comments. A user-account PAT (CODERABBIT_TRIGGER_TOKEN) posts the command
+          # as a real user; otherwise tell the reviewer to trigger it manually.
+          if [[ "$CODERABBIT_HAS_USER_TOKEN" != "true" || -z "$CODERABBIT_USER_TOKEN" ]]; then
+            echo "::notice::CodeRabbit auto-review is disabled by CodeRabbit below 10 stars and bot comments are ignored. Add optional secret CODERABBIT_TRIGGER_TOKEN (fine-grained PAT, Issues: write) to post @coderabbitai review as a user, or comment '@coderabbitai review' / tick 'Trigger review' manually."
+            exit 0
+          fi
           head_sha=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '.head.sha' 2>/dev/null || echo "")
           marker="<!-- jev-coderabbit-trigger:${head_sha} -->"
-          comments=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments?per_page=100" --jq '.[].body' 2>/dev/null || true)
+          comments=$(GH_TOKEN="$CODERABBIT_USER_TOKEN" gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments?per_page=100" --jq '.[].body' 2>/dev/null || true)
           if echo "$comments" | grep -qF "$marker"; then
             echo "::notice::CodeRabbit trigger comment already posted for commit ${head_sha:0:7}."
           else
-            gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" -f body="$marker"$'\n'"@coderabbitai review" >/dev/null
-            echo "::notice::Posted @coderabbitai review trigger comment for commit ${head_sha:0:7}."
+            GH_TOKEN="$CODERABBIT_USER_TOKEN" gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" -f body="$marker"$'\n'"@coderabbitai review" >/dev/null
+            echo "::notice::Posted @coderabbitai review trigger comment as user for commit ${head_sha:0:7}."
           fi
 
       - name: Run PR-Agent (pinned v0.51.0 image digest)

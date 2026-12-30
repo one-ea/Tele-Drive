@@ -26,7 +26,7 @@ Tele-Drive 使用开源 [PR-Agent](https://github.com/The-PR-Agent/pr-agent)（M
 | Variable `PR_AGENT_TRIAGE` | `true` | 启用 Jev 前置分诊与路由；设为 `false` 可关闭 |
 | Variable `PR_AGENT_TRIAGE_MODEL` | `jev-1.13-free`（默认） | Jev 模型 ID |
 | Variable `PR_AGENT_CODERABBIT_TRIGGER` | `deep`（默认；可选 `all` / `off`） | 兔子（CodeRabbit）二轮审查自动触发范围：`deep`=仅深度审查层级，`all`=standard+deep，`off`=关闭 |
-| Secret `CODERABBIT_TRIGGER_TOKEN`（可选） | 未设置时用 `github.token` | 细粒度 PAT（Issues: write），让 `@coderabbitai review` 评论由真人账号发出；CodeRabbit 可能忽略 bot 评论时使用 |
+| Secret `CODERABBIT_TRIGGER_TOKEN`（可选） | 未设置时不自动发命令评论 | 细粒度 PAT（Issues: write），以真人账号自动发 `@coderabbitai review`（实测 CodeRabbit 会忽略 `github-actions[bot]` 的评论）；未设置时仍打标签并可手动触发 |
 | Variable `PR_AGENT_AUTO_DESCRIBE` | 默认 `true` | 自动生成中文 PR 描述 |
 
 模型分工与实测参数：
@@ -136,12 +136,13 @@ flowchart TD
 - **自动触发策略（`PR_AGENT_CODERABBIT_TRIGGER`，默认 `deep`）**：
   - 工作流在 Jev 路由为 `deep`（或设 `all` 时的 `standard`）时自动：
     1. 给 PR 打 `coderabbit-review` 标签（未来仓库满 10 星后启用 CodeRabbit 自动审查，纯文档 skip 的 PR 不打标签）；
-    2. 针对当前提交发一条 `@coderabbitai review` 评论（带 `<!-- jev-coderabbit-trigger:<head_sha> -->` 去重标记，每个新提交只触发一次）。
+    2. 若配置了可选 Secret `CODERABBIT_TRIGGER_TOKEN`（细粒度 PAT，权限 Issues: write），则以该真人账号针对当前提交发一条带 `<!-- jev-coderabbit-trigger:<head_sha> -->` 去重标记的 `@coderabbitai review` 评论（每个新提交只触发一次）。
   - `off` 可完全关闭自动触发；纯文档 skip 的 PR 不会触发 CodeRabbit。
-- **当前 <10 星限制与额度**：
-  - 公开仓库免费 OSS 审查不需要额度，但 CodeRabbit 对 **<10 星仓库禁用了自动审查**（会回复 `This repository does not receive automatic reviews because it has fewer than 10 stars`，标签事件返回 `Review skipped: excluded by label configuration`）；
-  - 手动 `@coderabbitai review`（带标记行也可识别）或 PR 评论里的 `Trigger review` 复选框**仍可手动触发审查**，但受免费 OSS 频率限制（实测约 1 次/小时，额度用尽会回复 `Review limit reached` 并告知下次可用时间，CodeRabbit check 保持绿色不阻塞）；
-  - 如 `github-actions[bot]` 发出的命令评论未被 CodeRabbit 接受，可配置可选 Secret `CODERABBIT_TRIGGER_TOKEN`（细粒度 PAT，Issues: write）让评论以真人账号发出；或直接在 PR 评论 `@coderabbitai review` 手动触发。
+- **当前 <10 星限制与额度（实测）**：
+  - 公开仓库免费 OSS 审查不扣 Carrot 额度，但 CodeRabbit 对 **<10 星仓库禁用了自动审查**（PR 评论提示 `This repository does not receive automatic reviews because it has fewer than 10 stars`，标签事件返回 `Review skipped: excluded by label configuration`）；
+  - 手动 `@coderabbitai review`（带隐藏标记行也能识别）或 CodeRabbit 评论里的 `Trigger review` 复选框**仍可手动触发审查**，但受免费 OSS 频率限制（实测约 1 次/小时；额度用尽会回复 `Review limit reached` 并告知下次可用时间，CodeRabbit check 保持绿色不阻塞合并）；
+  - 实测 `github-actions[bot]` 发出的 `@coderabbitai review` 评论被 CodeRabbit 忽略，而仓库所有者账号发出的同一命令 8 秒内生效；因此**没配 `CODERABBIT_TRIGGER_TOKEN` 时工作流不会发无效的 bot 评论**，只打标签并在 Actions 日志给出提示，需要兔子审查时在 PR 评论 `@coderabbitai review` 或勾选 `Trigger review` 即可；
+  - 一旦仓库满 10 星，标签 + `.coderabbit.yaml` 会让 CodeRabbit 对 standard/deep 的 PR 自动审查（纯文档 skip 的 PR 无标签不会触发）。
 - **互不循环**：本工作流对 `sender.type == 'Bot'` 的 `issue_comment` 直接跳过，CodeRabbit 评论不会触发 PR-Agent，反之亦然。
 
 ### 2.6 安全与成本控制
@@ -216,5 +217,5 @@ English quickstart: set secret `PR_AGENT_API_KEY` plus variables `PR_AGENT_API_B
   - **手动 `/review`（在 PR #6 评论）**：权限校验通过（`Authorized one-ea (admin)`），Jev advisory 分诊仍执行但不跳过，PR-Agent 审查成功；
   - **`#max` 实证**：PR-Agent 日志确认 `Adding reasoning_effort with value max to model openai/deepseek-v4.1-flash-free.`，且无 `Invalid additional_reasoning_effort_models` 警告（`ADDITIONAL_REASONING_EFFORT_MODELS` 已改为从模型名自动派生）。
   - **上下文与输出配置**：`PR_AGENT_CUSTOM_MAX_TOKENS=320000`（320K 上下文，突破网关 `/models` 标称的 198K）、`PR_AGENT_MAX_OUTPUT_TOKENS=65536`（64K 输出上限）。
-  - **CodeRabbit 接入（PR #8，已关闭）**：工作流成功自动打 `coderabbit-review` 标签并验证 `.coderabbit.yaml` 被加载（Review profile CHILL / Repository YAML）；因仓库 <10 星，标签触发被 CodeRabbit 跳过自动审查，手动 `@coderabbitai review` 可触发但受免费 OSS 频率限制（约 1 次/小时）。
+  - **CodeRabbit 接入（PR #8，已关闭）**：工作流成功自动打 `coderabbit-review` 标签并验证 `.coderabbit.yaml` 被加载（Review profile CHILL / Repository YAML）；因仓库 <10 星，标签触发被 CodeRabbit 跳过自动审查；实测真人账号 `@coderabbitai review` 可触发（PR #7 成功完成审查；PR #8 触发时命中免费 OSS 频率限制约 1 次/小时），而 `github-actions[bot]` 发出的命令评论被 CodeRabbit 忽略。因此自动命令评论改为仅在使用可选真人 PAT（`CODERABBIT_TRIGGER_TOKEN`）时发送。
 - CodeRabbit 评论及工作流 bot 自身评论触发的 `issue_comment` 均自动 `skipped`，无循环触发。
