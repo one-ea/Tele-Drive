@@ -452,6 +452,27 @@ pub fn pull_sync_snapshot(
     })
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Desktop operation inputs are explicit"
+)]
+pub fn takeover_space(
+    library: &Path,
+    root: &Path,
+    credentials: &Credentials,
+    source_space: &Path,
+    receipt: &Path,
+    locale: Locale,
+    observer: Option<Observer>,
+    cancel: Option<Arc<AtomicBool>>,
+) -> Result<Value, Box<dyn Error>> {
+    credentials.validate()?;
+    let runtime = operation_runtime(credentials, observer, cancel);
+    telegram::with_desktop_runtime(runtime, || {
+        telegram::takeover_space(library, root, source_space, receipt, locale)
+    })
+}
+
 pub fn run_snapshot_watch(
     library: &Path,
     root: &Path,

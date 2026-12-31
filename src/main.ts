@@ -3544,6 +3544,15 @@ function render() {
                 <button class="button secondary" type="button" data-migration-btn="export-bundle">${escapeHtml(t('migration.exportBtn'))}</button>
               </div>
               <p class="timeline-note">${escapeHtml(t('migration.exportEncryptedNote'))}</p>
+              <div class="timeline-group">
+                <h3 class="timeline-group-title">${escapeHtml(t('migration.takeoverTitle'))}</h3>
+                <p class="timeline-note">${escapeHtml(t('migration.takeoverHint'))}</p>
+                <label class="search-field migration-bundle-field"><span>${escapeHtml(t('migration.takeoverSource'))}</span><input data-takeover-source type="text" placeholder="${escapeHtml(t('migration.takeoverPlaceholder'))}" autocomplete="off" spellcheck="false" /></label>
+                <div class="recovery-actions migration-actions">
+                  <button class="button secondary" type="button" data-migration-btn="browse-takeover">${escapeHtml(t('migration.takeoverBrowse'))}</button>
+                  <button class="button primary" type="button" data-migration-btn="takeover">${escapeHtml(t('migration.takeoverBtn'))}</button>
+                </div>
+              </div>
               <div class="recovery-report" data-migration-report hidden role="status"></div>
               <div class="timeline-group">
                 <h3 class="timeline-group-title">${escapeHtml(t('migration.jobsTitle'))}</h3>
@@ -6241,6 +6250,10 @@ function bindMigrationPanel() {
       void loadMigrationJobs()
     } else if (action === 'export-bundle') {
       void exportMigrationBundleFromForm()
+    } else if (action === 'browse-takeover') {
+      void browseTakeoverSource()
+    } else if (action === 'takeover') {
+      confirmSpaceTakeover()
     }
   })
 }
@@ -6260,6 +6273,56 @@ function migrationFormIds(requireBoth = true): { source: string; target: string;
     return null
   }
   return { source, target, bundle, serverCopy }
+}
+
+async function browseTakeoverSource() {
+  if (!openFiles) {
+    showNotice(t('notice.actionUnavailable'))
+    return
+  }
+  const selected = pickSinglePath(await openFiles({ directory: false, multiple: false }))
+  if (!selected) return
+  const input = document.querySelector<HTMLInputElement>('[data-takeover-source]')
+  if (input) input.value = selected
+}
+
+function confirmSpaceTakeover() {
+  if (!invoke) {
+    showNotice(t('notice.actionUnavailable'))
+    return
+  }
+  const source = document.querySelector<HTMLInputElement>('[data-takeover-source]')?.value.trim() ?? ''
+  if (!source) {
+    showMigrationReport([t('migration.takeoverNeedSource')], false)
+    return
+  }
+  openRiskDialog({
+    level: 'yellow',
+    title: t('migration.takeoverConfirmTitle'),
+    body: t('migration.takeoverConfirmBody'),
+    action: t('migration.takeoverBtn'),
+    risk: t('migration.takeoverConfirmRisk'),
+    onConfirm: () => void runSpaceTakeover(source),
+  })
+}
+
+async function runSpaceTakeover(sourceSpace: string) {
+  if (!invoke) return
+  try {
+    const result = await invoke<{ space?: { directories?: number; target_account_id?: string } }>('space_takeover', {
+      dataDir: await repositoryRoot(),
+      sourceSpace,
+    })
+    const space = result.space
+    showMigrationReport([t('migration.takeoverDone', {
+      directories: space?.directories ?? 0,
+      target: space?.target_account_id ?? String(desktopStatus.session?.user_id ?? ''),
+    })])
+    showNotice(t('migration.takeoverDoneShort'))
+    await Promise.all([loadDesktopStatus(), loadRemoteCatalogue()])
+  } catch (error) {
+    showMigrationReport([t('migration.loadJobsFailed', { error: friendlyError(error) })], false)
+  }
 }
 
 function migrationPathLabel(path: string) {

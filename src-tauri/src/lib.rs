@@ -3535,6 +3535,89 @@ async fn space_topic_create(
     .map_err(|error| error.to_string())?
 }
 
+/// Validate a source space receipt before attempting same-group takeover.
+/// The current repository receipt is never accepted as its own source.
+fn validate_takeover_source(root: &Path, source_space: &str) -> Result<PathBuf, String> {
+    let trimmed = source_space.trim();
+    if trimmed.is_empty() {
+        return Err("请填写源空间回执（space.json）路径".to_string());
+    }
+    let path = PathBuf::from(trimmed);
+    if !path.is_file() {
+        return Err(format!("源空间回执不存在: {trimmed}"));
+    }
+    let canonical = path.canonicalize().map_err(|error| error.to_string())?;
+    if let Ok(target) = root.join("telegram/space.json").canonicalize() {
+        if target == canonical {
+            return Err("源空间回执不能与当前仓库空间回执相同".to_string());
+        }
+    }
+    let bytes =
+        std::fs::read(&canonical).map_err(|error| format!("无法读取源空间回执: {error}"))?;
+    let value: Value =
+        serde_json::from_slice(&bytes).map_err(|error| format!("源空间回执解析失败: {error}"))?;
+    let operation_id = value["operation_id"]
+        .as_str()
+        .filter(|id| id.len() == 64 && id.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    let expected_title = operation_id.map(|id| format!("Tele-Drive {}", &id[..24]));
+    let valid = value["version"] == 1
+        && value["kind"] == "tele-drive-space"
+        && value["status"] == "ready"
+        && expected_title
+            .as_deref()
+            .is_some_and(|title| value["title"] == title)
+        && value["chat_id"]
+            .as_str()
+            .and_then(|id| id.parse::<i64>().ok())
+            .is_some_and(|id| id < 0)
+        && value["account_id"]
+            .as_str()
+            .and_then(|id| id.parse::<i64>().ok())
+            .is_some_and(|id| id > 0)
+        && value["directories"].is_object();
+    if !valid {
+        return Err("源文件不是受支持的已就绪 Tele-Drive 空间回执".to_string());
+    }
+    Ok(canonical)
+}
+
+#[tauri::command]
+async fn space_takeover(
+    data_dir: Option<String>,
+    app: tauri::AppHandle,
+    source_space: String,
+) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = repository_root(data_dir.clone(), &app);
+        let source = validate_takeover_source(&root, &source_space)?;
+        let stored = require_credentials(&app)?;
+        let locale = resolve_locale(&read_ui_settings(&root).locale);
+        let telegram_dir = root.join("telegram");
+        std::fs::create_dir_all(&telegram_dir).map_err(|error| error.to_string())?;
+        let receipt = telegram_dir.join("space.json");
+        let report = desktop::takeover_space(
+            &stored.tdlib_path,
+            &root,
+            &stored.creds,
+            &source,
+            &receipt,
+            locale,
+            None,
+            None,
+        )
+        .map_err(|error| localized_error(error.as_ref(), locale))?;
+        if let Ok(bytes) = std::fs::read(&receipt) {
+            if let Ok(state) = serde_json::from_slice::<Value>(&bytes) {
+                telegram::sync_receipt_bindings(&root, &state)
+                    .map_err(|error| error.to_string())?;
+            }
+        }
+        Ok(json!({"space": report}))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 #[tauri::command]
 async fn remote_refresh(data_dir: Option<String>, app: tauri::AppHandle) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -4819,6 +4902,7 @@ pub fn run() {
             login_cancel,
             space_create,
             space_topic_create,
+            space_takeover,
             remote_refresh,
             admin_check,
             recovery_export,
@@ -5626,6 +5710,50 @@ mod tests {
             manifest("222", false, "download_reupload"),
         )?;
         assert!(validate_migration_target(&root, &inside.display().to_string()).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn takeover_source_validation_enforces_ready_receipt_and_distinct_path(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let directory = tempfile::tempdir()?;
+        let root = directory.path().join("repo");
+        std::fs::create_dir_all(root.join("telegram"))?;
+        let operation = "a".repeat(64);
+        let title = format!("Tele-Drive {}", &operation[..24]);
+        let receipt = |title: &str, status: &str| {
+            json!({
+                "version": 1,
+                "kind": "tele-drive-space",
+                "operation_id": operation,
+                "title": title,
+                "account_id": "111",
+                "chat_id": "-1009",
+                "status": status,
+                "directories": {}
+            })
+            .to_string()
+        };
+        let source = directory.path().join("old-space.json");
+        std::fs::write(&source, receipt(&title, "ready"))?;
+        assert_eq!(
+            validate_takeover_source(&root, &source.display().to_string())?,
+            source.canonicalize()?
+        );
+        assert!(validate_takeover_source(&root, "   ").is_err());
+        assert!(validate_takeover_source(
+            &root,
+            &directory.path().join("missing.json").display().to_string()
+        )
+        .is_err());
+        std::fs::write(&source, receipt("Other title", "ready"))?;
+        assert!(validate_takeover_source(&root, &source.display().to_string()).is_err());
+        std::fs::write(&source, receipt(&title, "prepared"))?;
+        assert!(validate_takeover_source(&root, &source.display().to_string()).is_err());
+        std::fs::write(&source, receipt(&title, "ready"))?;
+        let current = root.join("telegram/space.json");
+        std::fs::copy(&source, &current)?;
+        assert!(validate_takeover_source(&root, &current.display().to_string()).is_err());
         Ok(())
     }
 

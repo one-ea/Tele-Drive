@@ -606,6 +606,18 @@ async function mockTauri(
           }
           case 'migration_run_start':
             return { job: { id: 'mig-queued-1', title: 'bundle-dir', kind: 'migration', state: 'queued' } }
+          case 'space_takeover':
+            return {
+              space: {
+                status: 'ready',
+                path: 'same_group_takeover',
+                already_verified: false,
+                source_account_id: '111',
+                target_account_id: '222',
+                directories: 2,
+                remote_mutations_performed: false,
+              },
+            }
           case 'migration_bundle_export':
             return {
               backup: { directory: String(args?.destination ?? ''), files: 4, bytes: 8192 },
@@ -1865,6 +1877,27 @@ test('account migration encrypted export passes encrypted flag and reports encry
     expect.objectContaining({ destination: 'D:\\encrypted-bundle', sourceAccount: '111', targetAccount: '222', encrypted: true }),
   ])
   await expect(card.locator('[data-migration-report]')).toContainText('加密迁移包')
+})
+
+test('account migration same-group takeover validates source receipt and calls space_takeover', async ({ page }) => {
+  await mockTauri(page, {})
+  await page.goto('/')
+  await page.locator('a[data-main-nav="recovery"]').click()
+  const card = page.locator('[data-migration-card]')
+  await card.locator('[data-migration-btn="takeover"]').click()
+  await expect(card.locator('[data-migration-report]')).toContainText('请先选择源空间回执')
+  await card.locator('[data-takeover-source]').fill('D:\\old\\telegram\\space.json')
+  await card.locator('[data-migration-btn="takeover"]').click()
+  const risk = page.locator('#risk-dialog')
+  await expect(risk).toBeVisible()
+  await expect(risk).toHaveClass(/risk-yellow/)
+  await risk.locator('[data-risk-confirm]').click()
+  await expect.poll(async () => page.evaluate(() => window.__testState.calls
+    .filter((call: { cmd: string }) => call.cmd === 'space_takeover')
+    .map((call: { args: Record<string, unknown> }) => call.args))).toEqual([
+    expect.objectContaining({ sourceSpace: 'D:\\old\\telegram\\space.json' }),
+  ])
+  await expect(card.locator('[data-migration-report]')).toContainText('原群接管已完成')
 })
 
 test('imported reference relink sends camelCase IPC argument keys', async ({ page }) => {
