@@ -44,6 +44,7 @@ Use Windows x64, Node.js with npm, Rust MSVC, Visual Studio C++ Build Tools and 
 - Keep each change focused. Explain the impact and list checks run or skipped. Include a regression test for fixes.
 - For UI changes, update both languages in `src/i18n.ts` and check light and dark themes plus keyboard navigation against the [design guide](https://github.com/one-ea/Tele-Drive/wiki/Design).
 - Commit only material useful for open source and self-building: source, configuration, build/install/signing scripts, tests, public documentation and necessary assets. Do not commit `.local/`, `release/`, `target/`, `node_modules/`, personal configuration, acceptance materials, temporary files, generated binaries, signing private keys or credentials.
+- When editing GitHub Actions workflows, pin every action to an immutable commit SHA (the repository enforces `sha_pinning_required`; both CI and PR-Agent workflows are maintained this way).
 - By contributing, you agree to license your contribution under the project's [GPL-3.0-only](LICENSE) and confirm it does not introduce code, binaries or assets with incompatible licensing. Review [SECURITY.md](SECURITY.md) and the [Code of Conduct](CODE_OF_CONDUCT.md) before participating.
 
 ## 本地检查 · Local checks
